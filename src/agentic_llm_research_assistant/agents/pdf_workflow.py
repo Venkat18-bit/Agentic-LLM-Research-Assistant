@@ -1,0 +1,114 @@
+"""Bounded local PDF QA graph: reranked hybrid, then one semantic fallback."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from pathlib import Path
+from typing import TypedDict
+
+from langgraph.graph import END, START, StateGraph
+
+from agentic_llm_research_assistant.rag import (
+    hybrid_reranked_retriever,
+    semantic_retriever,
+)
+from agentic_llm_research_assistant.rag.chunking import TextChunk, chunk_pages
+from agentic_llm_research_assistant.rag.pdf_loader import load_pdf_pages
+from agentic_llm_research_assistant.rag.question_answering import (
+    CitationError, PDFAnswer, answer_from_chunks,
+)
+
+NO_SUPPORTED_ANSWER = "No supported answer found after reranked hybrid and semantic retrieval."
+
+
+class WorkflowState(TypedDict, total=False):
+    """Invocation-local graph state; no persistence or external services."""
+
+    pdf: str | Path
+    question: str
+    top_k: int
+    chunks: list[TextChunk]
+    evidence: list[TextChunk]
+    methods: list[str]
+    answer: PDFAnswer
+    rejected_outputs: list[str]
+
+
+@dataclass(frozen=True)
+class WorkflowResult:
+    """Final answer and diagnostics, with raw rejections withheld by default."""
+
+    answer: PDFAnswer
+    methods: list[str]
+    rejected_outputs: list[str]
+
+    @property
+    def fallback_used(self) -> bool:
+        return len(self.methods) == 2
+
+
+def _load(state: WorkflowState) -> dict:
+    return {"chunks": chunk_pages(load_pdf_pages(state["pdf"]))}
+
+
+def _retrieve(state: WorkflowState) -> dict:
+    methods = state["methods"]
+    method = "hybrid_reranked" if not methods else "semantic"
+    search = (hybrid_reranked_retriever.search_chunks if not methods
+              else semantic_retriever.search_chunks)
+    hits = search(state["chunks"], state["question"], top_k=state["top_k"])
+    return {"evidence": [hit.chunk for hit in hits], "methods": methods + [method]}
+
+
+def _answer(state: WorkflowState) -> dict:
+    # Only citation failures are recoverable. Model, file, and retrieval errors
+    # propagate instead of being disguised as insufficient evidence.
+    try:
+        answer = answer_from_chunks(state["question"], state["evidence"])
+    except CitationError as exc:
+        rejected = state["rejected_outputs"]
+        if exc.rejected_output is not None:
+            rejected = rejected + [exc.rejected_output]
+        return {"answer": PDFAnswer("", {}), "rejected_outputs": rejected}
+    return {"answer": answer}
+
+
+def _route(state: WorkflowState) -> str:
+    if state["answer"].citations or len(state["methods"]) == 2:
+        return "finish"
+    return "retrieve"
+
+
+def _finish(state: WorkflowState) -> dict:
+    if state["answer"].citations:
+        return {}
+    return {"answer": PDFAnswer(NO_SUPPORTED_ANSWER, {})}
+
+
+def run_pdf_workflow(pdf: str | Path, question: str, top_k: int = 5) -> WorkflowResult:
+    """Run at most two attempts and load/chunk the PDF exactly once.
+
+    Citation validity is source-ID validity, not proof of claim support. A cited
+    answer ends the graph. Empty evidence, abstention, or CitationError triggers
+    semantic fallback once; a failed fallback returns an explicit no-answer.
+    """
+    if top_k <= 0:
+        raise ValueError("top_k must be positive")
+    if not question.strip():
+        raise ValueError("question must contain non-whitespace text")
+    graph = StateGraph(WorkflowState)
+    graph.add_node("load", _load)
+    graph.add_node("retrieve", _retrieve)
+    graph.add_node("answer", _answer)
+    graph.add_node("finish", _finish)
+    graph.add_edge(START, "load")
+    graph.add_edge("load", "retrieve")
+    graph.add_edge("retrieve", "answer")
+    graph.add_conditional_edges("answer", _route,
+                                {"retrieve": "retrieve", "finish": "finish"})
+    graph.add_edge("finish", END)
+    state = graph.compile().invoke({
+        "pdf": pdf, "question": question, "top_k": top_k,
+        "methods": [], "rejected_outputs": [],
+    })
+    return WorkflowResult(state["answer"], state["methods"], state["rejected_outputs"])

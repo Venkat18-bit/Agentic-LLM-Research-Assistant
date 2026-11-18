@@ -7,7 +7,8 @@ uses local Qwen to produce an answer with a model-selected source reference.
 
 Implemented: PDF inspection, overlapping chunks, BM25, CPU MiniLM/FAISS search,
 Reciprocal Rank Fusion (RRF), CPU cross-encoder reranking, retrieval evaluation,
-and CUDA Qwen question answering. LangGraph agents, LoRA/QLoRA training, FastAPI,
+CUDA Qwen question answering, and a bounded local LangGraph QA workflow.
+LoRA/QLoRA training, FastAPI,
 Streamlit, and Docker are roadmap items, not implemented features.
 
 ## Windows PowerShell quickstart
@@ -53,6 +54,7 @@ suite itself uses the Python standard library as its test runner.
 | `rank_bm25` | Declared `rank-bm25>=0.2.2,<0.3` |
 | `sentence_transformers` | Declared `sentence-transformers==6.3.0` |
 | `faiss` | Declared `faiss-cpu==1.16.0` |
+| `langgraph` | Declared `langgraph==1.2.22` |
 | `torch` | Explicit CUDA wheel installation and version constraint |
 | `transformers` | Sentence Transformers dependency; explicit `5.23.0` constraint |
 | `numpy` | Sentence Transformers/FAISS dependency; explicit `2.4.6` constraint |
@@ -284,6 +286,37 @@ placeholder configuration shareable; it contains no actual credentials. These
 rules govern untracked files; they do not remove anything already tracked.
 No gaps were found for the requested artifacts during this review.
 
+## Opt-in local LangGraph workflow
+
+```powershell
+.\.venv\Scripts\python.exe -B scripts/ask_pdf.py --pdf '.\data\example.pdf' --question 'What does probabilistic completeness mean in this paper?' --workflow --debug
+```
+
+`--workflow` overrides `--method`: the first attempt always uses
+`hybrid_reranked`, followed by **one** semantic fallback only when the first
+attempt has no evidence, abstains, or fails source-ID validation. A cited answer
+ends execution immediately. If the fallback also fails to produce a cited
+answer, the CLI returns a clear no-supported-answer message without Sources.
+Unexpected loading, retrieval, and model runtime errors are surfaced as errors,
+not converted into abstention. Without `--workflow`, existing CLI behavior and
+the hybrid default are unchanged.
+
+The local `StateGraph` loads/chunks the PDF once per invocation and reuses those
+page-aware chunks on both attempts. It delegates to the existing retrievers,
+Qwen generation, and citation parser. Source IDs are reassigned for each attempt's
+evidence. `--debug` reports which methods ran and whether fallback was used; any
+rejected continuations retain the existing unvalidated-output labeling. Answer
+and Sources formatting is unchanged. No evidence prompt is printed.
+
+**Citation validation checks source IDs. Checking whether the cited passage
+supports the claim is a separate task.** The workflow accepts a cited answer
+without an entailment check and cannot guarantee correctness. The graph is
+bounded to two attempts; it has no cloud service, checkpointer, or persistent
+state. It uses the existing local model caches and their current loading policies.
+`langgraph==1.2.22` is declared to match the installed version; no packages or
+models were installed or downloaded for this milestone. Tests mock retrieval and
+generation while executing the real graph.
+
 ## Project layout and roadmap
 
 ```text
@@ -291,7 +324,7 @@ src/agentic_llm_research_assistant/
   models/          # shared Qwen generation
   rag/             # PDF loading, chunking, retrievers, reranking, QA
   evaluation/      # evidence labels and retrieval metrics
-  agents/          # planned LangGraph workflows
+  agents/          # local bounded LangGraph PDF QA workflow
   finetuning/      # planned LoRA/QLoRA experiments
   api/             # planned FastAPI service
   frontend/        # planned Streamlit UI
@@ -301,6 +334,6 @@ tests/             # offline unittest suite
 ```
 
 Next work: broader retrieval and citation-support evaluation, bounded research
-workflows with LangGraph, reproducible LoRA/QLoRA experiments within 8 GB VRAM,
+workflows beyond the initial LangGraph graph, reproducible LoRA/QLoRA experiments within 8 GB VRAM,
 FastAPI/Streamlit interfaces, and Docker packaging. GitHub publication is a
 separate step; this milestone prepares documentation and checks only.

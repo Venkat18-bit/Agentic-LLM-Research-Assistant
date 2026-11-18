@@ -5,6 +5,20 @@ from __future__ import annotations
 import argparse
 import sys
 from pathlib import Path
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from agentic_llm_research_assistant.rag.question_answering import PDFAnswer
+
+
+def _print_answer(result: PDFAnswer) -> None:
+    """Keep answer and source rendering identical in both execution modes."""
+    print(result.text)
+    if result.citations:
+        print("\nSources:")
+        for source_id, chunk in result.citations.items():
+            print(f"[{source_id}] {chunk.source_filename} | PDF page {chunk.page_number} "
+                  f"| Chunk {chunk.chunk_number}")
 
 
 def main() -> int:
@@ -13,7 +27,11 @@ def main() -> int:
     parser.add_argument("--pdf", required=True, type=Path, help="Local PDF path.")
     parser.add_argument("--question", required=True, help="Question about the PDF.")
     parser.add_argument("--method", choices=("bm25", "semantic", "hybrid", "hybrid_reranked"),
-                        default="hybrid", help="Retrieval method (default: hybrid).")
+                        default="hybrid", help="Retrieval method (default: hybrid); ignored with --workflow.")
+    parser.add_argument(
+        "--workflow", action="store_true",
+        help="Use LangGraph: hybrid_reranked then one semantic fallback; overrides --method.",
+    )
     parser.add_argument("--top-k", type=int, default=5, help="Evidence chunks (default: 5).")
     parser.add_argument(
         "--debug", action="store_true",
@@ -26,6 +44,20 @@ def main() -> int:
         parser.error("--question must contain non-whitespace text")
     sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
     try:
+        if args.workflow:
+            from agentic_llm_research_assistant.agents.pdf_workflow import run_pdf_workflow
+
+            workflow = run_pdf_workflow(args.pdf, args.question, top_k=args.top_k)
+            if args.debug:
+                print("Retrieval methods: " + " -> ".join(workflow.methods), file=sys.stderr)
+                print(f"Fallback used: {'yes' if workflow.fallback_used else 'no'}",
+                      file=sys.stderr)
+                for raw in workflow.rejected_outputs:
+                    print("--- Rejected model output (unvalidated) ---", file=sys.stderr)
+                    print(raw, file=sys.stderr)
+                    print("--- End rejected model output ---", file=sys.stderr)
+            _print_answer(workflow.answer)
+            return 0
         if args.method == "hybrid_reranked":
             from agentic_llm_research_assistant.rag.hybrid_reranked_retriever import (
                 search_chunks,
@@ -58,12 +90,7 @@ def main() -> int:
         print(f"Error: {type(exc).__name__}: {exc}", file=sys.stderr)
         return 1
     # Never display an unvalidated generated answer.
-    print(result.text)
-    if result.citations:
-        print("\nSources:")
-        for source_id, chunk in result.citations.items():
-            print(f"[{source_id}] {chunk.source_filename} | PDF page {chunk.page_number} "
-                  f"| Chunk {chunk.chunk_number}")
+    _print_answer(result)
     return 0
 
 
