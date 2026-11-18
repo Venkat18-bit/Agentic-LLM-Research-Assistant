@@ -1,0 +1,17 @@
+[
+  {
+    "question": "What does probabilistic completeness mean in this paper?",
+    "evidence": [{"page_number": 17, "chunk_number": 2}]
+  },
+  {
+    "question": "As the number of samples grows, is the planner increasingly likely to find a feasible path?",
+    "evidence": [{"page_number": 17, "chunk_number": 2}]
+  },
+  {
+    "question": "Are RRG and RRT* probabilistically complete according to Theorem 23?",
+    "evidence": [
+      {"page_number": 20, "chunk_number": 2},
+      {"page_number": 20, "chunk_number": 3}
+    ]
+  }
+]

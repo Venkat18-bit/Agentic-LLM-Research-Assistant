@@ -1,0 +1,62 @@
+# Environments and credentials
+.venv/
+venv/
+.env
+.env.*
+!.env.example
+secrets/
+.secrets/
+credentials/
+*.pem
+*.key
+.aws/
+
+# Python, tooling, and build output
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+.cache/
+.coverage
+.coverage.*
+htmlcov/
+build/
+dist/
+*.egg-info/
+.ipynb_checkpoints/
+
+# Local artifacts (source packages under src remain tracked)
+/models/
+/model_weights/
+/checkpoints/
+/adapters/
+/data/
+*.pdf
+/datasets/
+/logs/
+/runs/
+/outputs/
+/artifacts/
+/vector_indexes/
+/indexes/
+/hf_cache/
+/wandb/
+*.log
+*.safetensors
+*.pt
+*.pth
+*.ckpt
+*.gguf
+*.onnx
+*.bin
+*.faiss
+*.index
+
+# Local editor and OS state
+.vscode/
+.idea/
+# Local PowerShell runtime cache created by the execution environment
+/Microsoft/
+Thumbs.db
+.DS_Store
