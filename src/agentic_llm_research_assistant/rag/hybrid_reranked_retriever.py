@@ -5,6 +5,8 @@ from __future__ import annotations
 from collections.abc import Iterable
 from dataclasses import dataclass
 
+from agentic_llm_research_assistant.models.timing import span
+
 from agentic_llm_research_assistant.rag.bm25_retriever import BM25Index, BM25Result
 from agentic_llm_research_assistant.rag.chunking import TextChunk
 from agentic_llm_research_assistant.rag.hybrid_retriever import HybridResult, fuse_rankings
@@ -28,7 +30,8 @@ def rerank_hybrid(
     """Fuse up to 20 candidates, then score and select evidence identically."""
     if top_k <= 0:
         raise ValueError("top_k must be positive")
-    candidates = fuse_rankings(chunks, bm25_hits, semantic_hits, top_k=20)
+    with span("retrieval_fusion"):
+        candidates = fuse_rankings(chunks, bm25_hits, semantic_hits, top_k=20)
     return RerankedRetrieval(
         candidates, reranker.rerank(question, candidates, top_k=top_k)
     )
@@ -54,8 +57,13 @@ def search_chunks(
     corpus = list(originals.values())
     if not corpus:
         return []
-    bm25, semantic = BM25Index(corpus), SemanticIndex(corpus)
+    with span("retrieval_fusion", count=len(corpus)):
+        bm25 = BM25Index(corpus)
+    semantic = SemanticIndex(corpus)
+    with span("retrieval_fusion", count=len(corpus)):
+        bm25_hits = bm25.search(query, top_k=20)
+    semantic_hits = semantic.search(query, top_k=20)
     return rerank_hybrid(
-        corpus, query, bm25.search(query, top_k=20), semantic.search(query, top_k=20),
+        corpus, query, bm25_hits, semantic_hits,
         CrossEncoderReranker(), top_k=top_k,
     ).hits

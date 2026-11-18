@@ -6,7 +6,11 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TypedDict
 
+from agentic_llm_research_assistant.rag.prepared_document import PreparedDocument
+
 from langgraph.graph import END, START, StateGraph
+
+from agentic_llm_research_assistant.models.timing import attempt, span
 
 from agentic_llm_research_assistant.rag import (
     hybrid_reranked_retriever,
@@ -32,6 +36,7 @@ class WorkflowState(TypedDict, total=False):
     methods: list[str]
     answer: PDFAnswer
     rejected_outputs: list[str]
+    prepared: PreparedDocument | None
 
 
 @dataclass(frozen=True)
@@ -48,7 +53,10 @@ class WorkflowResult:
 
 
 def _load(state: WorkflowState) -> dict:
-    return {"chunks": chunk_pages(load_pdf_pages(state["pdf"]))}
+    if state.get("prepared") is not None:
+        return {"chunks": state["prepared"].chunks}
+    with span("pdf_parse_chunk"):
+        return {"chunks": chunk_pages(load_pdf_pages(state["pdf"]))}
 
 
 def _retrieve(state: WorkflowState) -> dict:
@@ -56,7 +64,14 @@ def _retrieve(state: WorkflowState) -> dict:
     method = "hybrid_reranked" if not methods else "semantic"
     search = (hybrid_reranked_retriever.search_chunks if not methods
               else semantic_retriever.search_chunks)
-    hits = search(state["chunks"], state["question"], top_k=state["top_k"])
+    with attempt(len(methods) + 1):
+        prepared = state.get("prepared")
+        if prepared is not None:
+            hits = (prepared.search_reranked(state["question"], state["top_k"])
+                    if not methods else
+                    prepared.semantic.search(state["question"], top_k=state["top_k"]))
+        else:
+            hits = search(state["chunks"], state["question"], top_k=state["top_k"])
     return {"evidence": [hit.chunk for hit in hits], "methods": methods + [method]}
 
 
@@ -64,7 +79,8 @@ def _answer(state: WorkflowState) -> dict:
     # Only citation failures are recoverable. Model, file, and retrieval errors
     # propagate instead of being disguised as insufficient evidence.
     try:
-        answer = answer_from_chunks(state["question"], state["evidence"])
+        with attempt(len(state["methods"])):
+            answer = answer_from_chunks(state["question"], state["evidence"])
     except CitationError as exc:
         rejected = state["rejected_outputs"]
         if exc.rejected_output is not None:
@@ -85,7 +101,10 @@ def _finish(state: WorkflowState) -> dict:
     return {"answer": PDFAnswer(NO_SUPPORTED_ANSWER, {})}
 
 
-def run_pdf_workflow(pdf: str | Path, question: str, top_k: int = 5) -> WorkflowResult:
+def run_pdf_workflow(
+    pdf: str | Path, question: str, top_k: int = 5,
+    *, prepared: PreparedDocument | None = None,
+) -> WorkflowResult:
     """Run at most two attempts and load/chunk the PDF exactly once.
 
     Citation validity is source-ID validity, not proof of claim support. A cited
@@ -110,5 +129,6 @@ def run_pdf_workflow(pdf: str | Path, question: str, top_k: int = 5) -> Workflow
     state = graph.compile().invoke({
         "pdf": pdf, "question": question, "top_k": top_k,
         "methods": [], "rejected_outputs": [],
+        "prepared": prepared,
     })
     return WorkflowResult(state["answer"], state["methods"], state["rejected_outputs"])

@@ -6,7 +6,7 @@ import sys
 import unittest
 from contextlib import redirect_stdout
 from pathlib import Path
-from unittest.mock import Mock, patch
+from unittest.mock import Mock, call, patch
 
 import numpy as np
 
@@ -22,9 +22,10 @@ class SemanticRetrieverTests(unittest.TestCase):
                   for page in [1, 3, 4]]
         model = Mock()
         # Deliberately unnormalized float64 inputs exercise float32 normalization.
-        model.encode.return_value = np.array(
-            [[0, 4], [3, 0], [-2, 0], [5, 0]], dtype=np.float64
-        )
+        model.encode.side_effect = [
+            np.array([[0, 4], [3, 0], [-2, 0]], dtype=np.float64),
+            np.array([[5, 0]], dtype=np.float64),
+        ]
         with patch.object(semantic, "_load_model", return_value=model):
             hits = semantic.search_chunks(chunks, "question", top_k=20)
         self.assertEqual(len(hits), 3)
@@ -33,16 +34,16 @@ class SemanticRetrieverTests(unittest.TestCase):
         self.assertIs(hits[0].chunk, chunks[1])
         self.assertEqual(hits[0].chunk.source_filename, "paper.pdf")
         self.assertEqual(hits[0].chunk.chunk_number, 2)
-        model.encode.assert_called_once_with(
-            ["text 1", "text 3", "text 4", "question"], device="cpu",
-            convert_to_numpy=True, normalize_embeddings=True,
-            precision="float32", show_progress_bar=False,
-        )
+        kwargs = dict(device="cpu", convert_to_numpy=True, normalize_embeddings=True,
+                      precision="float32", show_progress_bar=False)
+        self.assertEqual(model.encode.call_args_list, [
+            call(["text 1", "text 3", "text 4"], **kwargs), call(["question"], **kwargs)
+        ])
 
     def test_top_k_limits_results(self) -> None:
         chunks = [TextChunk("a.pdf", i, 1, "text") for i in [1, 2]]
         model = Mock()
-        model.encode.return_value = [[0, 1], [1, 0], [1, 0]]
+        model.encode.side_effect = [[[0, 1], [1, 0]], [[1, 0]]]
         with patch.object(semantic, "_load_model", return_value=model):
             hits = semantic.search_chunks(chunks, "query", top_k=1)
         self.assertEqual(len(hits), 1)
@@ -77,7 +78,7 @@ class SemanticRetrieverTests(unittest.TestCase):
         cli = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(cli)
         model = Mock()
-        model.encode.return_value = [[0, 1], [1, 0], [1, 0]]
+        model.encode.side_effect = [[[0, 1], [1, 0]], [[1, 0]]]
         output = io.StringIO()
         with (
             patch.object(sys, "argv", [str(script), "--pdf", "synthetic.pdf",

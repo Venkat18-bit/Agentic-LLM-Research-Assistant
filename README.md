@@ -7,8 +7,8 @@ uses local Qwen to produce an answer with a model-selected source reference.
 
 Implemented: PDF inspection, overlapping chunks, BM25, CPU MiniLM/FAISS search,
 Reciprocal Rank Fusion (RRF), CPU cross-encoder reranking, retrieval evaluation,
-CUDA Qwen question answering, and a bounded local LangGraph QA workflow.
-LoRA/QLoRA training, FastAPI,
+CUDA Qwen question answering, a bounded local LangGraph QA workflow, and a local
+FastAPI upload API. LoRA/QLoRA training,
 Streamlit, and Docker are roadmap items, not implemented features.
 
 ## Windows PowerShell quickstart
@@ -55,6 +55,10 @@ suite itself uses the Python standard library as its test runner.
 | `sentence_transformers` | Declared `sentence-transformers==6.3.0` |
 | `faiss` | Declared `faiss-cpu==1.16.0` |
 | `langgraph` | Declared `langgraph==1.2.22` |
+| `fastapi` | Declared `fastapi==0.163.2` |
+| `uvicorn` | Declared `uvicorn==0.54.0` |
+| `python_multipart` | Declared `python-multipart==0.0.34` for upload forms |
+| `httpx` | Declared `httpx==0.28.1` in the `dev` extra for API tests |
 | `torch` | Explicit CUDA wheel installation and version constraint |
 | `transformers` | Sentence Transformers dependency; explicit `5.23.0` constraint |
 | `numpy` | Sentence Transformers/FAISS dependency; explicit `2.4.6` constraint |
@@ -317,6 +321,174 @@ state. It uses the existing local model caches and their current loading policie
 models were installed or downloaded for this milestone. Tests mock retrieval and
 generation while executing the real graph.
 
+## Local FastAPI upload demo
+
+From the project root, launch a **single worker on loopback only**:
+
+```powershell
+.\.venv\Scripts\python.exe -m uvicorn agentic_llm_research_assistant.api.main:app --app-dir src --host 127.0.0.1 --port 8000 --workers 1
+```
+
+Open `http://127.0.0.1:8000/docs` to try the multipart `POST /ask` form. Supply
+`pdf` as the file and `question` as nonblank text. Alternatively, in another
+PowerShell window use Windows' curl executable:
+
+```powershell
+Invoke-RestMethod -Uri 'http://127.0.0.1:8000/health'
+curl.exe --request POST 'http://127.0.0.1:8000/ask' --form 'pdf=@data/example.pdf;type=application/pdf' --form 'question=What does probabilistic completeness mean in this paper?'
+```
+
+`GET /health` returns `{"status":"ok"}` without loading models. `POST /ask` calls
+the existing LangGraph workflow directly in Python with its default five chunks:
+reranked hybrid first, then at most one semantic fallback. It returns JSON like:
+
+```json
+{
+  "status": "answered",
+  "answer": "A supported answer. [S1]",
+  "citations": [
+    {"source_id": "S1", "filename": "example.pdf", "page_number": 17, "chunk_number": 2}
+  ],
+  "fallback_used": false
+}
+```
+
+This is an illustrative schema, not a new measured model result. Abstention
+returns `status: insufficient_evidence`, the workflow's message, an empty citation
+list, and its fallback flag. Raw rejected continuations are never returned by
+the API. Source-ID validation is unchanged and does not establish claim support.
+
+Uploads are limited to **10 MiB (10,485,760 bytes)** per PDF. Oversized PDFs return
+413; empty/non-PDF, unreadable, malformed, and encrypted PDFs return 422, as do
+missing fields or blank questions. A generated temporary directory and internal
+filename are used, with cleanup on both success and failure. The supplied
+filename never determines a disk path; only its basename labels response
+citations. Multipart parsing may spool uploads before route validation, so this
+is a local demo file-size limit, not a hard HTTP transport-body limit.
+
+The synchronous route runs blocking disk, extraction, retrieval, and inference
+work in FastAPI's thread pool. A process-local lock allows one active inference
+request and returns 409 to another; health remains independent. Keep `--workers 1`
+and do not run a separate GPU CLI generation job simultaneously. The lock does
+not coordinate multiple server processes or unrelated applications. Unexpected
+workflow failures return 500 rather than being labeled insufficient evidence.
+Error responses do not expose generated temporary paths or raw exception values.
+
+The app is a localhost-only, unauthenticated demo using existing model caches;
+there are no API keys or external inference services. Prepare Qwen, MiniLM, and
+cross-encoder caches using the earlier instructions; existing loading policies
+remain in effect. No real-model API request was run during implementation.
+API tests use synthetic PDF uploads and mock the workflow. Runtime API packages
+and test-client dependencies are declared in `pyproject.toml`; no installations
+were needed in the current environment. CLI behavior is unchanged.
+
+The API lazily retains MiniLM, the cross-encoder, and the Qwen tokenizer/model
+bundle for the lifetime of its process. Later requests and semantic fallback
+reuse those instances; `/health` still loads no models. Only successful model
+loads are cached, so a failed load can be retried by a later request. Restart the
+server to release the models or pick up different weights. Qwen remains resident
+on the GPU between requests, so its VRAM stays allocated. The existing inference
+lock serializes model use. CLI model-loading behavior is unchanged.
+
+By default PDF text, chunks, query embeddings, and BM25/FAISS indexes remain
+request-scoped; the model cache stores model instances only. The fallback may rebuild a request-local
+index but does not reload MiniLM or Qwen. Offline fake-loader tests verify model
+reuse across two requests and through fallback. Observed single-PDF timings are
+recorded below; they were supplied from local runs, not rerun for commit review.
+
+## Opt-in server timing
+
+Set the environment flag before starting the same single-worker local server:
+
+```powershell
+$env:PDF_QA_TIMING = '1'
+.\.venv\Scripts\python.exe -m uvicorn agentic_llm_research_assistant.api.main:app --app-dir src --host 127.0.0.1 --port 8000 --workers 1
+```
+
+Unset the flag or set it to `0` to disable timings. The default is off. Timing
+lines use the `uvicorn.error` logger at INFO level and contain only fixed stage
+labels, attempt numbers, elapsed seconds, and numeric counts. No PDF text,
+questions, answers, filenames/paths, credentials, or exception values are logged
+by this instrumentation. `/health` emits no timing events or model loads.
+
+Stages cover upload handling (multipart parsing and temporary-file copying), PDF
+parsing/chunking, document embedding, query embedding, retrieval/indexing/fusion,
+cross-encoder scoring, Qwen generation (including chat preparation and decoding),
+and total `/ask` processing through response completion and cleanup. The total
+includes framework/thread-pool overhead and is not client round-trip latency.
+Upload count is bytes; embedding counts are input texts; retrieval counts are
+corpus items for indexing/search or one fusion operation; reranking counts are
+candidate pairs; parsing, generation, total, and model-load counts are operations.
+For requests rejected before upload validation completes, upload count is zero.
+
+`attempt=0` marks request-wide work, `attempt=1` the reranked-hybrid attempt, and
+`attempt=2` semantic fallback. Multiple retrieval-stage spans within an attempt
+measure its separate indexing, search, and fusion operations. Model-load spans
+are separate from inference/embedding spans and appear only on a cache miss.
+Sum durations by stage/attempt for a breakdown; small uninstrumented orchestration
+and validation overhead means stage totals need not equal the overall total.
+CPU timings use a monotonic wall clock. Qwen timing ends after decoding the
+generated continuation, which entails copying GPU token IDs to CPU; no extra
+GPU synchronization or decoding/ranking setting is introduced.
+
+Document and query encoding are measured separately, including in fallback;
+the model, normalized vectors, FAISS metric, and ranking rules remain unchanged.
+Logs are emitted together when the request completes, including measured spans
+on failures. Offline tests verify stages, attempt labels, absence of request
+values, warm-cache behavior, and the disabled default. Timing observations below
+are individual local measurements rather than a controlled performance study.
+
+## Opt-in one-PDF memory cache
+
+```powershell
+$env:PDF_QA_DOCUMENT_CACHE = '1'
+$env:PDF_QA_TIMING = '1'
+.\.venv\Scripts\python.exe -m uvicorn agentic_llm_research_assistant.api.main:app --app-dir src --host 127.0.0.1 --port 8000 --workers 1
+```
+
+The document cache is **off by default**. When enabled, the API retains at most
+one successfully prepared PDF's chunks, BM25 index, and document-embedding FAISS
+index in memory. A hit requires both the SHA-256 of all uploaded bytes and the
+sanitized filename (basename) to match. Changed bytes with the same filename,
+or a different basename with identical bytes, miss. Successful preparation of a
+different document replaces the previous entry; failed preparation leaves the
+last successful entry intact. Nothing in this cache is persisted to disk.
+
+The last PDF's extracted text and indexes may remain in process memory until
+replaced or the server stops. Model instances retain their separate process
+cache. Request questions, rankings, answers, and query embeddings are not cached.
+Each question still performs query embedding, BM25/semantic retrieval, fusion,
+reranking, and generation as required by workflow routing. Fallback reuses the
+prepared document index too. Source-ID validation, citation labels, response
+schema, upload limit, temporary-file cleanup, and the inference lock are unchanged.
+Even a cache hit validates and hashes the bounded upload; it never reuses data
+based on the supplied filename alone.
+
+With timing enabled, fixed `document_cache_hit` or `document_cache_miss` stage
+events contain durations/counts only, never filenames, hashes, or content.
+Document preparation on a miss is labeled `attempt=0`; per-question retrieval
+and generation keep their attempt labels. Cache hits omit parsing/chunking and
+document-embedding work. Without timing enabled, no cache event is logged.
+Unset the document-cache flag or set it to `0` to disable reuse; restarting the
+server releases any previously retained document. Tests use synthetic uploads
+and fake models; commit preparation does not run real-model requests.
+
+### Observed single-PDF request timings
+
+| Request condition | Observed duration |
+| --- | --- |
+| Warm models, document caching disabled | 23.28 s |
+| First request after process restart, document-cache miss | 33.84 s |
+| Repeat request in the same process, document-cache hit | 3.18 s |
+
+These are observed local timings supplied from single-PDF runs, not averages or
+guarantees. The first request includes cold preparation; the repeat request
+reuses models and the prepared document. The document cache is **opt-in**, holds
+at most **one prepared PDF in memory**, and is **cleared when the process stops**.
+It never persists extracted text or indexes to disk. Each question still runs
+query retrieval, reranking, and answer generation. No raw timing logs, document
+identifiers, or request content are included here.
+
 ## Project layout and roadmap
 
 ```text
@@ -326,7 +498,7 @@ src/agentic_llm_research_assistant/
   evaluation/      # evidence labels and retrieval metrics
   agents/          # local bounded LangGraph PDF QA workflow
   finetuning/      # planned LoRA/QLoRA experiments
-  api/             # planned FastAPI service
+  api/             # localhost FastAPI upload/QA app
   frontend/        # planned Streamlit UI
 scripts/           # inspection, search, QA, generation, benchmark, diagnostics
 evaluation/        # shareable question/evidence-location JSON
@@ -335,5 +507,5 @@ tests/             # offline unittest suite
 
 Next work: broader retrieval and citation-support evaluation, bounded research
 workflows beyond the initial LangGraph graph, reproducible LoRA/QLoRA experiments within 8 GB VRAM,
-FastAPI/Streamlit interfaces, and Docker packaging. GitHub publication is a
+an expanded API, Streamlit interfaces, and Docker packaging. GitHub publication is a
 separate step; this milestone prepares documentation and checks only.

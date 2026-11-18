@@ -10,6 +10,9 @@ from typing import TYPE_CHECKING
 import faiss
 import numpy as np
 
+from agentic_llm_research_assistant.models.runtime import get_model
+from agentic_llm_research_assistant.models.timing import span
+
 from agentic_llm_research_assistant.rag.chunking import TextChunk
 
 if TYPE_CHECKING:
@@ -27,13 +30,20 @@ class SemanticResult:
     score: float
 
 
-def _load_model() -> SentenceTransformer:
-    """Load CPU MiniLM only when a nonempty semantic search requires it."""
+def _create_model(local_files_only: bool = False) -> SentenceTransformer:
+    """Construct CPU MiniLM with the caller's existing cache policy."""
     from sentence_transformers import SentenceTransformer
 
+    kwargs = {"local_files_only": True} if local_files_only else {}
     return SentenceTransformer(
-        MODEL_ID, device="cpu", cache_folder=str(CACHE_DIR), trust_remote_code=False
+        MODEL_ID, device="cpu", cache_folder=str(CACHE_DIR), trust_remote_code=False,
+        **kwargs,
     )
+
+
+def _load_model(local_files_only: bool = False) -> SentenceTransformer:
+    """Reuse the active API MiniLM across primary and fallback retrieval."""
+    return get_model("minilm", lambda: _create_model(local_files_only))
 
 
 class SemanticIndex:
@@ -45,22 +55,19 @@ class SemanticIndex:
         self.index: faiss.IndexFlatIP | None = None
         if not self.chunks:
             return
-        from sentence_transformers import SentenceTransformer
-
-        self.model = SentenceTransformer(
-            MODEL_ID, device="cpu", cache_folder=str(CACHE_DIR),
-            trust_remote_code=False, local_files_only=True,
-        )
+        self.model = _load_model(local_files_only=True)
         vectors = self._encode([chunk.text for chunk in self.chunks])
-        self.index = faiss.IndexFlatIP(vectors.shape[1])
-        self.index.add(vectors)
+        with span("retrieval_fusion", count=len(self.chunks)):
+            self.index = faiss.IndexFlatIP(vectors.shape[1])
+            self.index.add(vectors)
 
-    def _encode(self, texts: list[str]) -> np.ndarray:
+    def _encode(self, texts: list[str], *, query: bool = False) -> np.ndarray:
         assert self.model is not None
-        vectors = np.array(self.model.encode(
-            texts, device="cpu", convert_to_numpy=True, normalize_embeddings=True,
-            precision="float32", show_progress_bar=False,
-        ), dtype=np.float32, order="C", copy=True)
+        with span("query_embedding" if query else "document_embedding", count=len(texts)):
+            vectors = np.array(self.model.encode(
+                texts, device="cpu", convert_to_numpy=True, normalize_embeddings=True,
+                precision="float32", show_progress_bar=False,
+            ), dtype=np.float32, order="C", copy=True)
         if (vectors.ndim != 2 or vectors.shape[0] != len(texts)
                 or vectors.shape[1] == 0 or not np.isfinite(vectors).all()
                 or np.any(np.linalg.norm(vectors, axis=1) == 0)):
@@ -74,9 +81,9 @@ class SemanticIndex:
             raise ValueError("top_k must be positive")
         if not query.strip() or self.index is None:
             return []
-        scores, indices = self.index.search(
-            self._encode([query]), min(top_k, len(self.chunks))
-        )
+        vector = self._encode([query], query=True)
+        with span("retrieval_fusion", count=len(self.chunks)):
+            scores, indices = self.index.search(vector, min(top_k, len(self.chunks)))
         return [SemanticResult(self.chunks[int(i)], float(score))
                 for score, i in zip(scores[0], indices[0])]
 
@@ -102,15 +109,22 @@ def search_chunks(
         return []
 
     model = _load_model()
-    vectors = np.array(
-        model.encode(
-            [chunk.text for chunk in original_chunks] + [query],
+    with span("document_embedding", count=len(original_chunks)):
+        documents = model.encode(
+            [chunk.text for chunk in original_chunks],
             device="cpu",
             convert_to_numpy=True,
             normalize_embeddings=True,
             precision="float32",
             show_progress_bar=False,
-        ),
+        )
+    with span("query_embedding"):
+        query_vector = model.encode(
+            [query], device="cpu", convert_to_numpy=True,
+            normalize_embeddings=True, precision="float32", show_progress_bar=False,
+        )
+    vectors = np.array(
+        np.concatenate([documents, query_vector], axis=0),
         dtype=np.float32,
         order="C",
         copy=True,
@@ -125,9 +139,10 @@ def search_chunks(
         raise ValueError("Embeddings must be finite, nonzero vectors, one per input")
     # Ensure unit length after float32 conversion before inner-product search.
     faiss.normalize_L2(vectors)
-    index = faiss.IndexFlatIP(vectors.shape[1])
-    index.add(vectors[:-1])
-    scores, indices = index.search(vectors[-1:], min(top_k, len(original_chunks)))
+    with span("retrieval_fusion", count=len(original_chunks)):
+        index = faiss.IndexFlatIP(vectors.shape[1])
+        index.add(vectors[:-1])
+        scores, indices = index.search(vectors[-1:], min(top_k, len(original_chunks)))
     return [
         SemanticResult(chunk=original_chunks[int(i)], score=float(score))
         for score, i in zip(scores[0], indices[0])

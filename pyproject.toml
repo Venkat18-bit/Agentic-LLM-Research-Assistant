@@ -14,10 +14,13 @@ dependencies = [
     "sentence-transformers==6.3.0",
     "faiss-cpu==1.16.0",
     "langgraph==1.2.22",
+    "fastapi==0.163.2",
+    "uvicorn==0.54.0",
+    "python-multipart==0.0.34",
 ]
 
 [project.optional-dependencies]
-dev = ["pytest>=8,<9", "ruff>=0.9,<1"]
+dev = ["pytest>=8,<9", "ruff>=0.9,<1", "httpx==0.28.1"]
 
 [tool.setuptools.packages.find]
 where = ["src"]

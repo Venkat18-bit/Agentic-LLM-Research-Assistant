@@ -9,6 +9,9 @@ from typing import Protocol
 
 import numpy as np
 
+from agentic_llm_research_assistant.models.runtime import get_model
+from agentic_llm_research_assistant.models.timing import span
+
 from agentic_llm_research_assistant.rag.chunking import TextChunk
 from agentic_llm_research_assistant.rag.hybrid_retriever import HybridResult
 
@@ -33,6 +36,15 @@ class RerankedResult:
     score: float
 
 
+def _load_cross_encoder() -> PairScorer:
+    """Construct the CPU scorer only when a nonempty batch needs it."""
+    from sentence_transformers import CrossEncoder
+
+    return CrossEncoder(
+        MODEL_ID, device="cpu", cache_folder=str(CACHE_DIR), trust_remote_code=False
+    )
+
+
 class CrossEncoderReranker:
     """Reuse one lazily loaded CPU scorer for all benchmark questions."""
 
@@ -48,16 +60,12 @@ class CrossEncoderReranker:
         if not candidates:
             return []
         if self.scorer is None:
-            from sentence_transformers import CrossEncoder
-
-            self.scorer = CrossEncoder(
-                MODEL_ID, device="cpu", cache_folder=str(CACHE_DIR),
-                trust_remote_code=False,
-            )
+            self.scorer = get_model("cross_encoder", _load_cross_encoder)
         pairs = [(question, hit.chunk.text) for hit in candidates]
-        scores = np.asarray(self.scorer.predict(
-            pairs, batch_size=len(pairs), show_progress_bar=False, convert_to_numpy=True,
-        ), dtype=np.float64).reshape(-1)
+        with span("cross_encoder_reranking", count=len(pairs)):
+            scores = np.asarray(self.scorer.predict(
+                pairs, batch_size=len(pairs), show_progress_bar=False, convert_to_numpy=True,
+            ), dtype=np.float64).reshape(-1)
         if len(scores) != len(candidates) or not np.isfinite(scores).all():
             raise ValueError("Reranker must return one finite score per candidate")
         ordered = sorted(range(len(candidates)), key=lambda i: -float(scores[i]))
