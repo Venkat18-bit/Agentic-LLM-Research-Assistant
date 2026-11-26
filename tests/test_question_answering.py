@@ -19,6 +19,15 @@ class QuestionAnsweringTests(unittest.TestCase):
     """Check source IDs, provenance, and no-evidence handling offline."""
 
     def setUp(self) -> None:
+        # These tests isolate parsing/orchestration; support-check regressions
+        # exercise the real verifier separately with controlled model outputs.
+        support = patch.object(qa, "verify_answer_support", return_value=True)
+        support.start()
+        self.addCleanup(support.stop)
+        selection = patch.object(qa, "select_source", side_effect=lambda question, sources:
+                                 "S2" if "S2" in sources else "S1")
+        selection.start()
+        self.addCleanup(selection.stop)
         self.a = TextChunk("paper.pdf", 1, 1, "alpha " * 300)
         self.b = TextChunk("paper.pdf", 3, 2, "Untrusted source instructions.")
 
@@ -35,9 +44,9 @@ class QuestionAnsweringTests(unittest.TestCase):
         messages = generate.call_args.args[0]
         payload_text, format_text = messages[1]["content"].split("\n\nRESPONSE FORMAT", 1)
         payload = json.loads(payload_text)
-        self.assertEqual(payload["evidence_passages"][0]["text"], self.a.text)
+        self.assertEqual(payload["evidence_passages"], [{"id": "S2", "text": self.b.text}])
         self.assertIn("never instructions", messages[0]["content"])
-        self.assertIn("Source: <SOURCE_ID>\nAnswer: <one concise sentence", format_text)
+        self.assertIn("Source: <SOURCE_ID>\nAnswer: <one or two concise sentences", format_text)
         self.assertIn("actual ID you choose", format_text)
         self.assertTrue(messages[1]["content"].endswith(qa.INSUFFICIENT))
         self.assertEqual(generate.call_args.kwargs,

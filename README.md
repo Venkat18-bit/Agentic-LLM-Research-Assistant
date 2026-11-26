@@ -8,8 +8,8 @@ uses local Qwen to produce an answer with a model-selected source reference.
 Implemented: PDF inspection, overlapping chunks, BM25, CPU MiniLM/FAISS search,
 Reciprocal Rank Fusion (RRF), CPU cross-encoder reranking, retrieval evaluation,
 CUDA Qwen question answering, a bounded local LangGraph QA workflow, and a local
-FastAPI upload API. LoRA/QLoRA training,
-Streamlit, and Docker are roadmap items, not implemented features.
+FastAPI upload API, and a Streamlit PDF QA frontend. LoRA/QLoRA training and
+Docker are roadmap items, not implemented features.
 
 ## Windows PowerShell quickstart
 
@@ -58,7 +58,8 @@ suite itself uses the Python standard library as its test runner.
 | `fastapi` | Declared `fastapi==0.163.2` |
 | `uvicorn` | Declared `uvicorn==0.54.0` |
 | `python_multipart` | Declared `python-multipart==0.0.34` for upload forms |
-| `httpx` | Declared `httpx==0.28.1` in the `dev` extra for API tests |
+| `httpx` | Declared `httpx==0.28.1` for frontend requests and API tests |
+| `streamlit` | Declared `streamlit==1.67.0` for the local web interface |
 | `torch` | Explicit CUDA wheel installation and version constraint |
 | `transformers` | Sentence Transformers dependency; explicit `5.23.0` constraint |
 | `numpy` | Sentence Transformers/FAISS dependency; explicit `2.4.6` constraint |
@@ -199,12 +200,23 @@ and ordering at top five are shared with the benchmark. It returns at most 20
 chunks even for larger `top_k`. The cross-encoder tokenizer may truncate long
 pairs; previews are not used as scoring input. Indexes are in memory only.
 
-Source IDs are assigned **after final retrieval/reranking**. Qwen receives full
-chunk text as untrusted evidence, followed by the question and response format:
+Source IDs are assigned **after retrieval/reranking and QA evidence ordering**.
+For recognized definition requests, a stable lexical cue prioritizes clauses
+that explicitly define the requested concept (for example, `is ... if`, `means`,
+or `is defined as`), tolerating common word inflections. Unrelated definitions
+receive no preference; without a cue the original order is retained. This does
+not alter retrieval scores and never bypasses source selection or support review.
+Qwen first compares
+the full retrieved passages and selects a single ID, preferring a direct
+definition/statement over tangential discussions when appropriate. For a matched
+definition request, drafting receives the explicit definition sentence rather
+than adjacent performance discussion. Otherwise drafting receives the selected
+passage. Both are treated as untrusted evidence,
+followed by the question and response format:
 
 ```text
 Source: <SOURCE_ID>
-Answer: <one concise sentence supported by that source>
+Answer: <one or two concise sentences supported entirely by that source>
 ```
 
 The model must choose a real retrieved ID. The code validates that choice, renders
@@ -212,8 +224,15 @@ The model must choose a real retrieved ID. The code validates that choice, rende
 malformed substantive responses are rejected; no source is chosen on the model's
 behalf. Exact abstention needs no citation. No retrieved evidence skips generation.
 **Valid source IDs do not prove that the cited passage supports the answer.**
-There is no entailment verifier, and source-material instructions can still affect
-generation despite the prompt's instruction to ignore them.
+After ID validation, a bounded Qwen self-check sees only the selected passage,
+question, and candidate answer. An explicit `UNSUPPORTED` rejects the candidate;
+only a complete `SUPPORTED` verdict accepts it (case, a `Verdict:` prefix, and
+terminal punctuation are tolerated). An `UNCERTAIN`, malformed, or truncated
+verdict raises a support-check error rather than falsely claiming insufficient
+evidence. The check asks whether every claim
+is supported, relevant, and preserves necessary conditions. This is a model-based
+guard, not proof of entailment; it can still accept errors or reject good answers.
+Source-material instructions can still affect generation despite prompt defenses.
 
 For diagnostics, append `--debug` to an `ask_pdf.py` command. On rejection it prints
 only the raw model continuation to stderr, clearly labeled rejected/unvalidated;
@@ -277,7 +296,9 @@ Tests use synthetic PDFs, controlled vectors/rankings, and mocked model scoring
 and generation. They check extraction, chunking, retrieval, metrics, source
 mapping, abstention, and rejected-output handling, not real-model factuality.
 
-The existing development environment passed 58 tests in the preceding milestone.
+The latest complete offline suite passed 109 tests. The Streamlit frontend,
+FastAPI integration, and grounding changes also passed a developer-reported
+live browser test; these observations do not establish general answer accuracy.
 A clean Windows install and end-to-end demo reproduction have not yet been
 verified. Release-preparation checks do not install packages, download models or
 the paper, rerun generation, or initialize/stage/commit/push a Git repository.
@@ -298,9 +319,10 @@ No gaps were found for the requested artifacts during this review.
 
 `--workflow` overrides `--method`: the first attempt always uses
 `hybrid_reranked`, followed by **one** semantic fallback only when the first
-attempt has no evidence, abstains, or fails source-ID validation. A cited answer
-ends execution immediately. If the fallback also fails to produce a cited
-answer, the CLI returns a clear no-supported-answer message without Sources.
+attempt has no evidence, abstains, or fails citation or passage-support checking.
+A cited answer passing the support check ends execution. If fallback also fails
+to produce a supported answer, the CLI returns a clear no-supported-answer message
+without Sources.
 Unexpected loading, retrieval, and model runtime errors are surfaced as errors,
 not converted into abstention. Without `--workflow`, existing CLI behavior and
 the hybrid default are unchanged.
@@ -312,9 +334,9 @@ evidence. `--debug` reports which methods ran and whether fallback was used; any
 rejected continuations retain the existing unvalidated-output labeling. Answer
 and Sources formatting is unchanged. No evidence prompt is printed.
 
-**Citation validation checks source IDs. Checking whether the cited passage
-supports the claim is a separate task.** The workflow accepts a cited answer
-without an entailment check and cannot guarantee correctness. The graph is
+**Citation validation checks source IDs; support checking is a separate model
+step.** The workflow now rejects a known ID if the selected-passage check fails,
+but that self-check cannot guarantee correctness. The graph is
 bounded to two attempts; it has no cloud service, checkpointer, or persistent
 state. It uses the existing local model caches and their current loading policies.
 `langgraph==1.2.22` is declared to match the installed version; no packages or
@@ -489,6 +511,120 @@ It never persists extracted text or indexes to disk. Each question still runs
 query retrieval, reranking, and answer generation. No raw timing logs, document
 identifiers, or request content are included here.
 
+## Local Streamlit interface
+
+Run the backend and frontend from the project root in **separate PowerShell
+terminals** using the existing virtual environment. With a fresh environment,
+the earlier `pip install -e ".[dev]"` command includes the declared Streamlit and
+HTTPX dependencies. No packages were installed during this milestone.
+
+Terminal 1 (FastAPI, with the existing prepared model caches):
+
+```powershell
+.\.venv\Scripts\python.exe -m uvicorn agentic_llm_research_assistant.api.main:app --app-dir src --host 127.0.0.1 --port 8000 --workers 1
+```
+
+Terminal 2 (Streamlit, loopback only, telemetry disabled):
+
+```powershell
+$env:PDF_QA_API_URL = 'http://127.0.0.1:8000'
+.\.venv\Scripts\python.exe -m streamlit run src/agentic_llm_research_assistant/frontend/app.py --server.address 127.0.0.1 --server.port 8501 --server.maxUploadSize 10 --browser.gatherUsageStats false
+```
+
+Open `http://127.0.0.1:8501` locally. Upload a PDF (maximum 10 MiB), enter a
+question, and select **Ask Question**. A loading indicator remains visible while
+the backend processes it. The page displays the answer or abstention, source
+IDs with filename/PDF page/chunk, and whether semantic fallback was used.
+Uploaded bytes remain in that browser session's Streamlit memory so subsequent
+questions do not require another upload. Replacing/removing the upload clears
+the previous answer; a browser refresh or session disconnect may clear state.
+There is no chat-history store or disk-based Streamlit cache.
+
+`PDF_QA_API_URL` is optional and defaults to `http://127.0.0.1:8000`. It accepts
+only HTTP loopback origins (`127.0.0.1`, `localhost`, or `::1`) with no credentials,
+query, fragment, or endpoint path. Keep both server bind addresses on loopback;
+do not use `0.0.0.0` or expose them publicly. HTTPX sends multipart `pdf` and
+`question` fields, disables environment proxies and redirects, and never retries
+an inference request automatically. The backend schema and workflow are unchanged.
+
+The UI reports missing inputs, files above 10 MiB, unavailable API service,
+HTTP 409 busy responses, timeouts, and invalid response schemas without echoing
+server exception details. The request timeout is 180 seconds (connection timeout
+3 seconds); a timed-out request may still be running on the API, so wait before
+retrying. Model downloads/cold processing can exceed that timeout. The frontend
+does not load models or log/write PDFs, questions, or answers to disk. The
+existing backend still uses its cleaned-up temporary upload file and optional
+one-document memory cache. Generated answers are displayed as text, without
+executing HTML or rendering model-supplied links.
+
+Offline tests mock HTTP responses and exercise Streamlit's script-testing runner
+without a live API, GPU, model downloads, or browser. The developer has also
+confirmed a successful live browser test of the frontend, API integration, and
+grounding changes. Source references and the model self-check still do not prove
+claim support.
+
+## Grounding review and regression
+
+A reported definition answer combined an unqualified rate claim and a sampling
+exception while citing a background passage. Inspection with the exact reported
+question found the formal definition within both semantic and reranked top five;
+the cited background passage was the first semantic hit. That passage gives an
+informal definition and a conditional exponential-rate statement, but not the
+sampling exception. This points to passage mixing/lost qualifications rather than
+a missing definition alone; the original request's exact execution trace was not
+available. No ranking weights, page-specific rules, or question-specific answers
+were added.
+
+The source-selection prompt now compares passages before drafting, preferring
+direct definitions/statements when relevant. Answer generation sees only the
+selected passage, reducing cross-passage contamination. It requires every claim
+to preserve scope and conditions and omit unrelated details. It allows one or
+two concise sentences while retaining the two-line Source/Answer format.
+Selection is capped at 16 generated tokens and selected-passage support review
+at 32, both using the existing cached Qwen model. An explicit unsupported verdict
+follows the same one-time semantic fallback path
+as a citation rejection; failed fallback returns insufficient evidence. Unexpected
+verifier runtime errors or inconclusive/malformed verdicts remain errors rather
+than being mislabeled insufficient evidence. API fields and citation mapping are
+unchanged, and rejected output remains available only through CLI debug mode.
+There are now separate selection, drafting, and support-review Qwen passes,
+visible as generation timing spans. Live grounding quality and latency still require
+manual evaluation. Offline regressions simulate unsupported mixing, correct
+selection, ambiguous verdicts, fallback success, and bounded failed fallback.
+
+A cached-model diagnostic reproduced the later false-abstention report: both
+old attempts selected the first passage and made unsupported claims; both
+checkers returned exactly `UNSUPPORTED`. Thus the reproduced failure was poor
+source selection and drafting, not a truncated verdict or broken fallback.
+The separate selection step and isolated drafting address that failure without
+changing retrieval ranks or adding document/question-specific rules. Faithful
+paraphrases are explicitly permitted in support review; stylistic instructions
+such as sentence counts are not treated as factual support requirements. A
+checker error remains distinct from a genuinely unsupported answer. These
+model-based steps remain fallible and can still select poorly or abstain wrongly.
+The diagnostic also found that an unconstrained selection prompt could return
+prose instead of an ID. Selection now constrains decoding to the retrieved IDs
+or `NONE`; support review similarly constrains decoding to `SUPPORTED`,
+`UNSUPPORTED`, or `UNCERTAIN`. Every available ID remains eligible: no first-hit
+default, page-specific preference, or stored answer is used. Parsers still reject
+unknown/truncated labels defensively, and checker uncertainty is surfaced through
+the API's existing error path rather than an `insufficient_evidence` response.
+Constrained selection alone still favored an early prerequisite discussion in
+the live diagnostic. A small QA-only direct-definition preference therefore
+orders matching definitional clauses before tangential passages; it contains no
+paper names, known answers, or fixed page locations. This cue is heuristic, not
+a semantic guarantee, and can miss unusual definitions. Blindly stripping output
+instructions from retrieval was tested and reduced recall, so that change was
+not retained. Retrieval and fallback methods themselves remain unchanged.
+For matched definition questions, drafting is narrowed to the definition sentence
+inside the selected chunk, preventing adjoining theorem/rate discussion from
+being copied into the definition. Citation metadata and support review still use
+the original full chunk. A final cached-model diagnostic on the already-retrieved
+passages produced a definition citing PDF page 17/chunk 2 and a `SUPPORTED`
+verdict. This was a direct Python diagnostic, not a browser/API end-to-end test
+or a broad accuracy benchmark. Sentence-count compliance is not guaranteed, and
+the lexical sentence cue may miss unusual wording or boundaries.
+
 ## Project layout and roadmap
 
 ```text
@@ -499,7 +635,7 @@ src/agentic_llm_research_assistant/
   agents/          # local bounded LangGraph PDF QA workflow
   finetuning/      # planned LoRA/QLoRA experiments
   api/             # localhost FastAPI upload/QA app
-  frontend/        # planned Streamlit UI
+  frontend/        # Streamlit UI and localhost HTTP client
 scripts/           # inspection, search, QA, generation, benchmark, diagnostics
 evaluation/        # shareable question/evidence-location JSON
 tests/             # offline unittest suite
@@ -507,5 +643,5 @@ tests/             # offline unittest suite
 
 Next work: broader retrieval and citation-support evaluation, bounded research
 workflows beyond the initial LangGraph graph, reproducible LoRA/QLoRA experiments within 8 GB VRAM,
-an expanded API, Streamlit interfaces, and Docker packaging. GitHub publication is a
+expanded API/frontend capabilities and Docker packaging. GitHub publication is a
 separate step; this milestone prepares documentation and checks only.

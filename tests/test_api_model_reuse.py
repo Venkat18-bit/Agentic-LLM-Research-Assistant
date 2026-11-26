@@ -17,6 +17,7 @@ from agentic_llm_research_assistant.api.document_cache import DocumentCache
 from agentic_llm_research_assistant.models import generation
 from agentic_llm_research_assistant.models.runtime import ModelCache
 from agentic_llm_research_assistant.rag import reranking, semantic_retriever
+from agentic_llm_research_assistant.rag import question_answering as qa
 from agentic_llm_research_assistant.rag.pdf_loader import PDFPageRecord
 from agentic_llm_research_assistant.rag.question_answering import INSUFFICIENT
 
@@ -57,6 +58,8 @@ class APIModelReuseTests(unittest.TestCase):
         torch = types.ModuleType("torch")
         torch.inference_mode = nullcontext
         with (
+            patch.object(qa, "verify_answer_support", return_value=True),
+            patch.object(qa, "select_source", return_value="S1"),
             patch.dict(os.environ, {"PDF_QA_DOCUMENT_CACHE": "1" if cache_enabled else "0"}),
             patch.object(api, "_document_cache", DocumentCache()),
             patch.object(api, "_model_cache", ModelCache()),

@@ -20,6 +20,12 @@ class PDFWorkflowTests(unittest.TestCase):
     """Verify bounded routing, load-once behavior, citations, and visible errors."""
 
     def setUp(self) -> None:
+        support = patch.object(qa, "verify_answer_support", return_value=True)
+        support.start()
+        self.addCleanup(support.stop)
+        selection = patch.object(qa, "select_source", return_value="S1")
+        selection.start()
+        self.addCleanup(selection.stop)
         self.first = TextChunk("paper.pdf", 20, 3, "Theorem passage")
         self.fallback = TextChunk("paper.pdf", 17, 2, "Definition passage")
 

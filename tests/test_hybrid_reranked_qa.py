@@ -21,6 +21,14 @@ from agentic_llm_research_assistant.rag.semantic_retriever import SemanticResult
 class HybridRerankedQATests(unittest.TestCase):
     """Source IDs must reflect reranked order, not original candidate order."""
 
+    def setUp(self) -> None:
+        support = patch.object(qa, "verify_answer_support", return_value=True)
+        support.start()
+        self.addCleanup(support.stop)
+        selection = patch.object(qa, "select_source", return_value="S2")
+        self.selection = selection.start()
+        self.addCleanup(selection.stop)
+
     def test_generator_evidence_order_and_model_selected_source_mapping(self) -> None:
         chunks = [TextChunk("paper.pdf", page, number, text) for page, number, text in
                   [(1, 1, "First candidate"), (17, 2, "Definition passage"),
@@ -56,9 +64,11 @@ class HybridRerankedQATests(unittest.TestCase):
         payload = json.loads(generate.call_args.args[0][1]["content"].split(
             "\n\nRESPONSE FORMAT", 1)[0])
         self.assertEqual(payload["evidence_passages"], [
-            {"id": "S1", "text": "Definition passage"},
             {"id": "S2", "text": "Theorem passage"},
         ])
+        selected_sources = self.selection.call_args.args[1]
+        self.assertEqual([chunk.text for chunk in selected_sources.values()],
+                         ["Definition passage", "Theorem passage"])
         self.assertIn("A theorem claim. [S2]", output.getvalue())
         self.assertIn("[S2] paper.pdf | PDF page 20 | Chunk 3", output.getvalue())
         bm25.search.assert_called_once_with("Question?", top_k=20)

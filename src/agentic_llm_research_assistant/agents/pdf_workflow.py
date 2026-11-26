@@ -76,7 +76,7 @@ def _retrieve(state: WorkflowState) -> dict:
 
 
 def _answer(state: WorkflowState) -> dict:
-    # Only citation failures are recoverable. Model, file, and retrieval errors
+    # Citation and selected-passage support failures are recoverable. Runtime errors
     # propagate instead of being disguised as insufficient evidence.
     try:
         with attempt(len(state["methods"])):
@@ -107,8 +107,8 @@ def run_pdf_workflow(
 ) -> WorkflowResult:
     """Run at most two attempts and load/chunk the PDF exactly once.
 
-    Citation validity is source-ID validity, not proof of claim support. A cited
-    answer ends the graph. Empty evidence, abstention, or CitationError triggers
+    A cited answer ends the graph only after the model-based support check.
+    Empty evidence, abstention, or citation/support rejection triggers
     semantic fallback once; a failed fallback returns an explicit no-answer.
     """
     if top_k <= 0:
