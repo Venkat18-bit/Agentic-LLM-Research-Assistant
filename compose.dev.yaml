@@ -1,0 +1,27 @@
+# Opt-in source mounts; merge with compose.yaml, never use this file alone.
+services:
+  backend:
+    environment:
+      PDF_QA_TRACE: "${PDF_QA_TRACE:-0}"
+    volumes:
+      - type: bind
+        source: ./src
+        target: /app/src
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ./scripts
+        target: /app/scripts
+        read_only: true
+        bind:
+          create_host_path: false
+
+  frontend:
+    volumes:
+      - type: bind
+        source: ./src
+        target: /app/src
+        read_only: true
+        bind:
+          create_host_path: false

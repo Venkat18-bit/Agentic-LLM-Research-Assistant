@@ -1,0 +1,72 @@
+name: pdf-research-assistant
+
+services:
+  backend:
+    image: pdf-research-assistant:local
+    build: .
+    platform: linux/amd64
+    init: true
+    command: [python, scripts/docker_backend.py]
+    ports:
+      - "127.0.0.1:8000:8000"
+    environment:
+      PDF_QA_PREPARE_MODELS: "${PDF_QA_PREPARE_MODELS:-1}"
+      PDF_QA_TIMING: "${PDF_QA_TIMING:-0}"
+      PDF_QA_DOCUMENT_CACHE: "${PDF_QA_DOCUMENT_CACHE:-0}"
+      HF_HUB_OFFLINE: "${HF_HUB_OFFLINE:-0}"
+    volumes:
+      - model_cache:/app/hf_cache
+    tmpfs:
+      - /tmp:size=64m,mode=1777
+    networks: [app]
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: 1
+              capabilities: [gpu]
+    healthcheck:
+      test: [CMD, python, -c, "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=3).close()"]
+      interval: 15s
+      timeout: 5s
+      start_period: 30m
+      retries: 3
+
+  frontend:
+    image: pdf-research-assistant:local
+    pull_policy: never
+    platform: linux/amd64
+    init: true
+    command:
+      - python
+      - -m
+      - streamlit
+      - run
+      - src/agentic_llm_research_assistant/frontend/app.py
+      - --server.address=0.0.0.0
+      - --server.port=8501
+      - --server.maxUploadSize=10
+      - --browser.gatherUsageStats=false
+    ports:
+      - "127.0.0.1:8501:8501"
+    environment:
+      PDF_QA_API_URL: "${PDF_QA_DOCKER_API_URL:-http://backend:8000}"
+      PDF_QA_ALLOW_DOCKER_BACKEND: "1"
+    depends_on:
+      backend:
+        condition: service_healthy
+    networks: [app]
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+
+volumes:
+  model_cache:
+
+# Service-name traffic stays on this bridge. Outbound access is available for
+# runtime model downloads; only the two loopback-bound ports reach the host.
+networks:
+  app:
+    driver: bridge

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 from collections.abc import MutableMapping
 from typing import Literal
 from urllib.parse import urlsplit
@@ -18,12 +19,15 @@ class FrontendError(ValueError):
 
 
 def validate_api_url(value: str) -> str:
-    """Allow only loopback HTTP origins, without credentials or extra URL parts."""
+    """Allow loopback, or the exact Compose service name with explicit opt-in."""
+    hosts = {"127.0.0.1", "localhost", "::1"}
+    if os.environ.get("PDF_QA_ALLOW_DOCKER_BACKEND") == "1":
+        hosts.add("backend")
     try:
         url = urlsplit(value)
         port = url.port
         valid = (
-            url.scheme == "http" and url.hostname in {"127.0.0.1", "localhost", "::1"}
+            url.scheme == "http" and url.hostname in hosts
             and not url.username and not url.password and not url.query
             and not url.fragment and url.path in {"", "/"}
             and (port is None or 1 <= port <= 65535)
@@ -31,7 +35,7 @@ def validate_api_url(value: str) -> str:
     except ValueError:
         valid = False
     if not valid:
-        raise FrontendError("API URL must be an HTTP localhost origin, such as the default.")
+        raise FrontendError("API URL must be an allowed local HTTP origin.")
     return value.rstrip("/")
 
 

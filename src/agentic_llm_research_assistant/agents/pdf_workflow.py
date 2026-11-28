@@ -11,6 +11,7 @@ from agentic_llm_research_assistant.rag.prepared_document import PreparedDocumen
 from langgraph.graph import END, START, StateGraph
 
 from agentic_llm_research_assistant.models.timing import attempt, span
+from agentic_llm_research_assistant.models.diagnostics import trace_attempt, trace_event
 
 from agentic_llm_research_assistant.rag import (
     hybrid_reranked_retriever,
@@ -64,7 +65,8 @@ def _retrieve(state: WorkflowState) -> dict:
     method = "hybrid_reranked" if not methods else "semantic"
     search = (hybrid_reranked_retriever.search_chunks if not methods
               else semantic_retriever.search_chunks)
-    with attempt(len(methods) + 1):
+    with attempt(len(methods) + 1), trace_attempt(method, len(methods) + 1):
+        trace_event("retrieval", "started")
         prepared = state.get("prepared")
         if prepared is not None:
             hits = (prepared.search_reranked(state["question"], state["top_k"])
@@ -72,6 +74,7 @@ def _retrieve(state: WorkflowState) -> dict:
                     prepared.semantic.search(state["question"], top_k=state["top_k"]))
         else:
             hits = search(state["chunks"], state["question"], top_k=state["top_k"])
+        trace_event("retrieval", "evidence" if hits else "empty")
     return {"evidence": [hit.chunk for hit in hits], "methods": methods + [method]}
 
 
@@ -79,7 +82,9 @@ def _answer(state: WorkflowState) -> dict:
     # Citation and selected-passage support failures are recoverable. Runtime errors
     # propagate instead of being disguised as insufficient evidence.
     try:
-        with attempt(len(state["methods"])):
+        with attempt(len(state["methods"])), trace_attempt(
+            state["methods"][-1], len(state["methods"])
+        ):
             answer = answer_from_chunks(state["question"], state["evidence"])
     except CitationError as exc:
         rejected = state["rejected_outputs"]
@@ -90,7 +95,10 @@ def _answer(state: WorkflowState) -> dict:
 
 
 def _route(state: WorkflowState) -> str:
-    if state["answer"].citations or len(state["methods"]) == 2:
+    finished = bool(state["answer"].citations) or len(state["methods"]) == 2
+    with trace_attempt(state["methods"][-1], len(state["methods"])):
+        trace_event("fallback", "no" if finished else "yes")
+    if finished:
         return "finish"
     return "retrieve"
 

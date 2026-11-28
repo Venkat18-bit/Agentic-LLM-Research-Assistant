@@ -3,13 +3,13 @@
 A master's-level AI engineering portfolio project for local research-paper
 question answering. The current CLI demo extracts PDF text, creates page-aware
 chunks, compares keyword and semantic retrieval, optionally reranks passages, and
-uses local Qwen to produce an answer with a model-selected source reference.
+uses local Qwen to produce an answer with a validated source reference.
 
 Implemented: PDF inspection, overlapping chunks, BM25, CPU MiniLM/FAISS search,
 Reciprocal Rank Fusion (RRF), CPU cross-encoder reranking, retrieval evaluation,
-CUDA Qwen question answering, a bounded local LangGraph QA workflow, and a local
-FastAPI upload API, and a Streamlit PDF QA frontend. LoRA/QLoRA training and
-Docker are roadmap items, not implemented features.
+CUDA Qwen question answering, a bounded local LangGraph QA workflow, a local
+FastAPI upload API, a Streamlit PDF QA frontend, and Docker Compose packaging
+with opt-in development source mounts. LoRA/QLoRA training remains a roadmap item.
 
 ## Windows PowerShell quickstart
 
@@ -625,6 +625,347 @@ verdict. This was a direct Python diagnostic, not a browser/API end-to-end test
 or a broad accuracy benchmark. Sentence-count compliance is not guaranteed, and
 the lexical sentence cue may miss unusual wording or boundaries.
 
+### Direct evidence selection
+
+Live container tracing identified a downstream selection failure: retrieval found
+the supporting statement, but the selector chose related background passages and
+drafting abstained. Source-ID parsing correctly checked membership; it did not
+check relevance. The earlier definition preference did not cover explicit theorem
+references, and passage ordering alone did not prevent a poor model choice.
+
+QA selection now shortlists retrieved chunks containing an explicit matching
+statement heading for a numbered theorem, lemma, proposition, corollary,
+definition, claim, or assertion, or a quoted named reference of those types.
+For definition questions without such references, it prioritizes the existing
+direct-definition sentence cue. Mere cross-references and different identifiers
+do not receive that preference. If no direct cue matches, all retrieved chunks
+remain eligible. Original source IDs and relative retrieval order are preserved
+within the shortlist; the model must select an eligible ID or `NONE`.
+
+Repeated live tracing subsequently showed `NONE` even with the supporting
+statement eligible. Selection now asks for answer-bearing evidence rather than
+a finished response: either a positive or negative answer can be relevant, and
+sentence counts, formatting, and technical notation are not selection criteria.
+The traces establish model abstention, but do not separate the effects of prompt
+wording from greedy constrained-label decoding. No decoder change is made on
+that unverified hypothesis.
+
+After a valid model `NONE`, a narrow deterministic recovery may propose a source
+for one numbered reference and a yes/no `is`/`are` question. It requires the full
+subject and predicate to match the explicit declarative sentence immediately
+following that reference's heading. Normalization handles whitespace, split PDF
+words, mathematical star variants, a leading `the`, and trailing plural
+`algorithms`/`methods`/`planners` in the subject. It does not infer synonyms or
+accept a heading, keyword overlap, different relation, or omitted condition.
+Missing, repeated, conflicting, or conditional references retain abstention.
+Equivalent matching statements in overlapping chunks may share a proposal;
+retrieval order only breaks a tie after the complete statement matches in every
+eligible candidate. Malformed model labels still fail validation and never enter
+this recovery path.
+
+The recovered ID is a source proposal, not an accepted answer or proof of all
+contextual assumptions. Qwen still drafts from that passage alone and may
+abstain; citation validation and full-passage support review remain mandatory.
+The narrow matcher intentionally misses many paraphrases, non-copular claims,
+and references without numbers. Context-sensitive entailment and the model-based
+support verdict remain fallible; offline tests do not establish live accuracy.
+
+This changes selection only, without rewriting retrieval rankings or automatically
+citing the first hit. Drafting still sees only the selected passage, can abstain,
+and must pass citation validation and the existing support review. A matching
+heading is a relevance cue, not proof that the passage answers every part of a
+question. The lexical cue can miss unusual headings, PDF extraction artifacts,
+or unquoted named references; an imperfect shortlist can also omit useful
+evidence. Offline regressions verify the candidate constraints and grounding
+boundaries, not real-model answer accuracy. A live rerun remains necessary.
+
+### Support-review input boundary
+
+Live local debugging confirmed a false `UNSUPPORTED` verdict for an answer
+explicitly supported by its cited passage. Citation parsing had succeeded; the
+failure was the model's entailment judgment. The exact internal reason for that
+judgment was not established by inspecting the verdict alone.
+
+Support review now revalidates the single-source citation before removing only
+its citation markers from the reviewer input. The displayed answer and citation
+mapping are unchanged. All factual text, including negations, conditions,
+additional claims, and mathematical notation, remains in the candidate. The
+review prompt explicitly accepts direct statements and faithful paraphrases;
+a concise answer need not restate proofs, equations, or other results it does
+not claim. Necessary conditions and scope must still be preserved.
+
+This separates presentation metadata from factual review and clarifies positive
+entailment without overriding any verdict. Contradictions, unsupported additions,
+and missing conditions still require `UNSUPPORTED`; uncertain or malformed
+verdicts remain process errors. The parser, constrained verdict labels, API,
+retrieval, and generation behavior are unchanged. Offline tests check payload
+preservation, citation rejection, and controlled verdict handling; they do not
+prove that Qwen will classify a live answer correctly. Live verification remains
+necessary before claiming the observed false rejection is resolved.
+
+### Private QA stage diagnostics
+
+Set `PDF_QA_TRACE=1` in the **backend process environment** before starting the
+API to enable opt-in workflow diagnostics. It is disabled by default and is
+independent of `PDF_QA_TIMING`. For native PowerShell execution:
+
+```powershell
+$env:PDF_QA_TRACE = "1"
+.\.venv\Scripts\python.exe -m uvicorn agentic_llm_research_assistant.api.main:app --app-dir src --host 127.0.0.1 --port 8000 --workers 1
+```
+
+Inspect only lines containing `pdf_qa_trace` in the server console. Each line
+contains an attempt number (1 or 2), retrieval method, stage, and a bounded
+outcome label. A successful selection also includes its validated source ID and
+PDF page/chunk numbers. Before selection, a `shortlist outcome=counts` line
+records `retrieved_count` and `shortlisted_count`, followed by a
+`shortlist outcome=eligible` line with the ID and PDF page/chunk of every eligible
+candidate, in prompt order. No filenames, passages, questions, prompts, answer text,
+exception details, credentials, or raw model outputs are included. For example:
+
+```text
+pdf_qa_trace method=hybrid_reranked attempt=1 stage=selection outcome=selected source_id=S2 page=9 chunk=4
+pdf_qa_trace method=hybrid_reranked attempt=1 stage=citation outcome=passed
+pdf_qa_trace method=hybrid_reranked attempt=1 stage=support outcome=UNSUPPORTED
+pdf_qa_trace method=hybrid_reranked attempt=1 stage=fallback outcome=yes
+```
+
+`selection=none` means the parser accepted the model's explicit `NONE` label;
+`selection=invalid` means its output was rejected, not converted to `NONE`.
+After `selection=none`, `selection_fallback=selected` with ID/page/chunk indicates
+an explicit-statement source proposal; `selection_fallback=none` means the
+bounded recovery found no qualifying match. This is separate from the graph's
+semantic retrieval fallback. Recovery itself makes no model calls; a proposed
+source continues through the existing drafting and support-review passes.
+The eligible-candidate trace distinguishes an excluded source from a model
+abstention despite its presence. Selection serializes the complete shortlisted
+chunk texts; its 16-new-token limit applies only to the output label. No explicit
+input truncation is configured in the shared generator.
+`drafting=abstained` means drafting returned the explicit
+insufficient-evidence response; `drafting=answer` means it produced an answer
+candidate, which may still fail citation validation. Citation outcomes are logged
+only when a draft contains a candidate answer. Support review logs only a parsed
+`SUPPORTED`, `UNSUPPORTED`, or `UNCERTAIN` verdict. Malformed support output
+remains an error and emits no invented verdict. `fallback=yes` means the graph
+will try semantic retrieval; `fallback=no` means it will stop, either with an
+accepted answer or after the second attempt. Missing later stage events can also
+mean a runtime error occurred; traces alone do not replace HTTP error handling.
+
+The trace observes existing model calls and does not load another Qwen instance
+or add inference passes. It does not establish whether a support verdict is
+factually correct. Run one diagnostic request at a time to keep the two attempts
+easy to correlate; no request/user identifier is logged. Unset `PDF_QA_TRACE`
+and restart the process to disable it. Avoid CLI `--debug` when collecting these
+privacy-limited diagnostics, since that separate existing option prints rejected
+answer text.
+
+Docker configuration is unchanged: setting a variable in host PowerShell does
+not automatically pass it into an existing container or its API process.
+The trace code must be present in the running image and `PDF_QA_TRACE=1` explicitly
+supplied to the backend process for a later live diagnostic. Once an updated
+image is available, a temporary override through stdin enables it without editing
+the checked-in Compose file (this recreates the backend process and clears its
+in-memory caches, while preserving the model volume):
+
+```powershell
+@'
+services:
+  backend:
+    environment:
+      PDF_QA_TRACE: "1"
+'@ | docker compose -f compose.yaml -f - up -d --no-build --pull never --no-deps --force-recreate backend
+
+docker compose logs --no-log-prefix backend | Select-String -SimpleMatch 'pdf_qa_trace '
+```
+
+For the later diagnostic, send one question through the existing UI and inspect
+only the filtered trace lines. For each attempt, compare the `shortlist` counts
+and eligible coordinates with the independently verified retrieval results, then
+check whether `selection` reports `none`, `invalid`, or `selected`. An eligible
+supporting source followed by `none` establishes a model-selection abstention,
+not a citation-parsing failure; it does not explain the model's internal reasoning.
+No source-selection behavior is changed by these additional trace fields.
+To disable tracing, repeat the temporary override
+with `PDF_QA_TRACE: "0"`. No image rebuild, container restart, or live Docker
+command was performed for this change.
+
+## Docker Desktop: local backend and frontend
+
+Prerequisites: Docker Desktop running **Linux containers** with its WSL 2 engine,
+an updated WSL kernel, and a Windows NVIDIA driver supporting WSL GPU access.
+See [Docker Desktop GPU prerequisites](https://docs.docker.com/desktop/features/gpu/).
+Use the Docker Compose v2 plugin included with current Docker Desktop. This
+configuration targets Linux x86-64 on the development NVIDIA laptop.
+
+The shared Python 3.11 Debian Bookworm image installs the declared application
+dependencies plus the Linux PyTorch 2.11.0 CUDA 12.8 wheel, Transformers 5.23.0,
+NumPy 2.4.6, and safetensors 0.8.0. The CUDA wheel is explicitly selected from
+the [official PyTorch index](https://pytorch.org/get-started/previous-versions/);
+the Windows `.venv` cannot be reused in Linux. No torchvision or torchaudio is
+needed by this demo. FAISS uses the CPU wheel and `libgomp1` for OpenMP;
+`libstdc++6` supplies the C++ runtime for native wheels. Both
+services share one image to avoid maintaining two dependency installations;
+only the backend requests a GPU. The frontend does not load ML models.
+
+From the project root in PowerShell:
+
+```powershell
+docker compose config --quiet
+docker compose up --build
+```
+
+The build downloads Python/CUDA packages, but **does not download model weights**.
+Budget substantial disk space for images, build layers, CUDA packages, and the
+model volume; allow at least 20 GB free as an initial planning estimate, with
+actual usage depending on Docker's caches. On first startup, the backend checks
+CUDA availability, then prepares the three public model snapshots in the named
+`model_cache` volume. Qwen's safetensors download is approximately 3.1 GB;
+MiniLM and the cross-encoder each add roughly 90 MB plus configuration/tokenizer
+files. Alternate ONNX/OpenVINO and pickle weights are excluded. Internet access
+is needed for these first downloads; no Hugging Face token is required.
+The API starts after preparation; the frontend waits for backend health.
+The health check calls `/health` without loading models. It confirms HTTP
+readiness, not successful model inference or CUDA execution.
+
+Open **http://127.0.0.1:8501** and upload a local PDF; health is available at
+**http://127.0.0.1:8000/health**. The services communicate using
+`http://backend:8000` on a Compose bridge network. Outbound network access permits
+model downloads. Host ports are bound only to `127.0.0.1`; do not change them
+for public deployment. Binding `0.0.0.0` inside each container is necessary for
+container networking and does not change those host bindings.
+
+The frontend's `PDF_QA_API_URL` is set by Compose. To override it, set
+`PDF_QA_DOCKER_API_URL` before startup; the client accepts only loopback origins
+or the exact `backend` hostname when `PDF_QA_ALLOW_DOCKER_BACKEND=1`. That opt-in
+is set only for the Compose frontend, preserving localhost-only defaults for
+native execution. No arbitrary external API hosts or redirects are allowed.
+
+Model instances remain lazy and process-scoped once the API is running. MiniLM
+and the cross-encoder use CPU RAM; Qwen uses float16 on `cuda:0`. Qwen weights
+alone occupy about 3 GB VRAM, with additional CUDA, activation, and KV-cache
+memory. The 8 GB GPU still needs headroom: stop other Qwen/native API processes
+before starting this stack. Use one API worker, as configured, to avoid duplicate
+GPU models. Allow Docker/WSL sufficient host RAM for CPU models and PDF processing;
+the host's 32 GB RAM is shared with Windows. No measured container memory or
+latency claim is made yet.
+
+### Verify CUDA in the container
+
+Compose uses an NVIDIA GPU device reservation with `capabilities: [gpu]`, as
+described in the [Compose GPU documentation](https://docs.docker.com/compose/how-tos/gpu-support/).
+An installed NVIDIA runtime, a successful image build, or `nvidia-smi` alone does
+not prove PyTorch can execute on CUDA. After startup, run this actual calculation:
+
+```powershell
+docker compose exec backend python -c "import torch; print('PyTorch:', torch.__version__); print('CUDA build:', torch.version.cuda); assert torch.cuda.is_available(), 'CUDA unavailable'; print('GPU:', torch.cuda.get_device_name(0)); x = torch.tensor([1.0, 2.0], device='cuda:0'); y = x * 2 + 1; torch.cuda.synchronize(); print('Result:', y.tolist(), 'Device:', y.device)"
+```
+
+Expected tensor result: `[3.0, 5.0]` on `cuda:0`. If startup fails before the API
+is running, use `docker compose run --rm --no-deps backend python -c "import torch; print(torch.__version__, torch.version.cuda); print('CUDA available:', torch.cuda.is_available())"`
+to inspect PyTorch availability without preparing model snapshots. Fix GPU/driver
+access before attempting QA; there is no CPU Qwen fallback.
+
+### Cache, configuration, and shutdown
+
+The Docker-managed volume is mounted at `/app/hf_cache`, matching the existing
+source-layout loaders (the image sets `PYTHONPATH=/app/src`). Weights stay outside
+the Git working tree and image layers. The host's `hf_cache/` is not mounted or
+copied, so its existing downloads are not automatically reused. Subsequent starts
+reuse complete snapshots. For a fully populated cache, set
+`$env:PDF_QA_PREPARE_MODELS = "0"` and `$env:HF_HUB_OFFLINE = "1"` before startup
+to skip preparation and prohibit Hub downloads. A missing/incomplete cache then
+fails clearly instead of fetching models. Leave preparation enabled for an empty
+volume. Model revisions are not snapshot-pinned, so first-run downloads can change
+upstream; this is not a fully locked model artifact release.
+
+Optional `$env:PDF_QA_TIMING = "1"` enables durations/counts, and
+`$env:PDF_QA_DOCUMENT_CACHE = "1"` enables the existing single-PDF in-memory cache.
+Both remain off by default. The latter retains one prepared PDF in backend memory
+until replaced or the process stops; it is separate from the persistent model
+volume. Each new question still performs retrieval, reranking, and generation.
+The API contract, grounding checks, bounded semantic fallback, and native launch
+commands are unchanged. Grounding checks remain fallible and require evaluation.
+
+No project directory is bind-mounted. An allowlisted build context excludes
+`.env`, `.venv`, PDFs/data, credentials, logs, caches, indexes, and model weights.
+The backend uses a temporary RAM filesystem for uploaded files and retains the
+existing cleanup behavior. Neither service intentionally logs document contents,
+questions, answers, or credentials; backend HTTP access logging is disabled.
+Do not add sensitive runtime values to Compose configuration or share raw logs.
+
+Stop the foreground stack with Ctrl+C, then:
+
+```powershell
+docker compose down
+```
+
+This preserves downloaded models. `docker compose down --volumes` also deletes
+the model cache and requires downloading it again on the next startup.
+
+Container validation limitation: Docker CLI is unavailable in the implementation
+environment. Offline configuration tests check service boundaries and startup
+logic, but Compose validation, Linux dependency installation/image build, actual
+container CUDA execution, and browser/API end-to-end operation remain unverified.
+Run the commands above on Docker Desktop before claiming GPU support works.
+
+### Opt-in Docker development mode
+
+Use `compose.dev.yaml` with the base file to test Python source edits with the
+existing image. From the project root in PowerShell:
+
+```powershell
+# Optional: enable privacy-safe selection diagnostics for the backend.
+$env:PDF_QA_TRACE = "1"
+docker compose -f compose.yaml -f compose.dev.yaml up -d --no-build --pull never
+```
+
+The image must already exist and contain the required dependencies; these flags
+prevent builds and image pulls. Dependencies, OS packages, or Dockerfile changes
+still require a separately approved rebuild. The base Dockerfile and Compose
+behavior are unchanged when the override is omitted.
+
+The backend receives read-only bind mounts for `./src` at `/app/src` and
+`./scripts` at `/app/scripts`. The frontend needs only the read-only `./src`
+mount. No whole-project directory, `.env`, `.venv`, PDFs/data, host model cache,
+weights, or personal directories are mounted. Keep sensitive artifacts out of
+the mounted source directories: bind mounts expose their entire contents and do
+not apply `.gitignore` or `.dockerignore` rules. Missing source directories cause
+an error instead of being silently created on the host.
+
+The override retains the existing image, backend GPU reservation, Compose network,
+loopback-only ports, and named model-cache volume. Source imports continue through
+`PYTHONPATH=/app/src`. Unlike the base configuration, the development override
+explicitly forwards `PDF_QA_TRACE`, defaulting to `0`; setting it to `1` enables
+the existing privacy-safe diagnostics. Apply environment changes with the `up`
+command above; `restart` alone does not update container environment variables.
+
+Files become visible immediately, but running Python processes retain imported
+modules. After source edits, restart the affected service without rebuilding:
+
+```powershell
+docker compose -f compose.yaml -f compose.dev.yaml restart backend frontend
+```
+
+Restart just `backend` or `frontend` when appropriate. Automatic backend reload
+is not enabled; controlled restarts retain the single-worker GPU behavior. A
+backend restart reloads models lazily and clears the in-memory PDF cache, while
+the named volume preserves downloaded weights. A frontend restart resets its
+sessions, so users may need to upload the PDF again. With a fully populated model
+cache, the existing `PDF_QA_PREPARE_MODELS=0` and `HF_HUB_OFFLINE=1` settings can
+skip startup preparation and prevent model downloads.
+
+To stop development mode while retaining downloaded models:
+
+```powershell
+docker compose -f compose.yaml -f compose.dev.yaml down
+```
+
+To return to image-only execution, use
+`docker compose -f compose.yaml up -d --no-build --pull never --force-recreate`.
+That runs the source baked into the image, which may predate the latest local
+edits. Offline tests check override structure and mount privacy boundaries;
+live bind-mount behavior remains a manual Docker Desktop check.
+
 ## Project layout and roadmap
 
 ```text
@@ -643,5 +984,5 @@ tests/             # offline unittest suite
 
 Next work: broader retrieval and citation-support evaluation, bounded research
 workflows beyond the initial LangGraph graph, reproducible LoRA/QLoRA experiments within 8 GB VRAM,
-expanded API/frontend capabilities and Docker packaging. GitHub publication is a
+expanded API/frontend capabilities and live Docker validation. GitHub publication is a
 separate step; this milestone prepares documentation and checks only.
