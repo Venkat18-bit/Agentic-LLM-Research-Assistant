@@ -1,0 +1,30 @@
+# Real serial GPU review, separate from model-free smoke and historical reports.
+# Merge only after compose.quality-review.yaml.
+services:
+  review:
+    command: [scripts/review_adapter.py, --adapter, /app/adapters/final, --comparison, /app/prior-comparison.json,
+              --output, /app/outputs/review.json, --review-container-bind, --confirm-exclusive-gpu]
+    volumes:
+      - type: bind
+        source: ./compose.adapter-review.yaml
+        target: /app/compose.adapter-review.yaml
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
+        source: "${ADAPTER_REVIEW_SOURCE:?Set the verified adapter directory}"
+        target: /app/adapters/final
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
+        source: "${ADAPTER_REVIEW_COMPARISON:?Set the original comparison JSON}"
+        target: /app/prior-comparison.json
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
+        source: "${ADAPTER_REVIEW_OUTPUT:?Set a fresh ignored private output directory}"
+        target: /app/outputs
+        bind:
+          create_host_path: false

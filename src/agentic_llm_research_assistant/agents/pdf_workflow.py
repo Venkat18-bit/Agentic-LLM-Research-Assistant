@@ -20,7 +20,7 @@ from agentic_llm_research_assistant.rag import (
 from agentic_llm_research_assistant.rag.chunking import TextChunk, chunk_pages
 from agentic_llm_research_assistant.rag.pdf_loader import load_pdf_pages
 from agentic_llm_research_assistant.rag.question_answering import (
-    CitationError, PDFAnswer, answer_from_chunks,
+    CitationError, PDFAnswer, answer_from_chunks, contribution_queries,
 )
 
 NO_SUPPORTED_ANSWER = "No supported answer found after reranked hybrid and semantic retrieval."
@@ -65,15 +65,17 @@ def _retrieve(state: WorkflowState) -> dict:
     method = "hybrid_reranked" if not methods else "semantic"
     search = (hybrid_reranked_retriever.search_chunks if not methods
               else semantic_retriever.search_chunks)
+    cues = contribution_queries(state["question"])
+    retrieval_question = cues[1 if methods else 0] if cues else state["question"]
     with attempt(len(methods) + 1), trace_attempt(method, len(methods) + 1):
         trace_event("retrieval", "started")
         prepared = state.get("prepared")
         if prepared is not None:
-            hits = (prepared.search_reranked(state["question"], state["top_k"])
+            hits = (prepared.search_reranked(retrieval_question, state["top_k"])
                     if not methods else
-                    prepared.semantic.search(state["question"], top_k=state["top_k"]))
+                    prepared.semantic.search(retrieval_question, top_k=state["top_k"]))
         else:
-            hits = search(state["chunks"], state["question"], top_k=state["top_k"])
+            hits = search(state["chunks"], retrieval_question, top_k=state["top_k"])
         trace_event("retrieval", "evidence" if hits else "empty")
     return {"evidence": [hit.chunk for hit in hits], "methods": methods + [method]}
 

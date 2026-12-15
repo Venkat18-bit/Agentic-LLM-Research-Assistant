@@ -1,0 +1,118 @@
+# Opt-in evaluation only. Uses an existing image and external cached checkpoint.
+# No production services, debugger, private documents, or project-root mounts.
+services:
+  review:
+    image: "${QUALITY_REVIEW_IMAGE_ID:?Set the existing immutable benchmark image ID}"
+    pull_policy: never
+    entrypoint: ["python", "-B"]
+    command:
+      - scripts/evaluate_answer_quality.py
+      - --review-local
+      - --review-container-bind
+      - --review-port
+      - "8765"
+      - --review-idle-timeout
+      - "600"
+      - --worker-timeout
+      - "3600"
+      - --pilot
+      - --precisions
+      - fp16
+      - int8
+      - nf4
+      - --revision
+      - "${QUALITY_REVIEW_REVISION:?Set the cached immutable checkpoint revision}"
+      - --code-version
+      - "${QUALITY_REVIEW_CODE_VERSION:?Set the base source commit}"
+      - --image-id
+      - "${QUALITY_REVIEW_IMAGE_ID:?Set the existing immutable benchmark image ID}"
+      - --seed
+      - "0"
+      - --confirm-exclusive-gpu
+    working_dir: /app
+    stdin_open: true
+    tty: true
+    init: true
+    read_only: true
+    tmpfs:
+      - /tmp:rw,nosuid,nodev,size=128m
+    environment:
+      PYTHONPATH: /app/src
+      PYTHONDONTWRITEBYTECODE: "1"
+      HF_HOME: /app/hf_cache
+      HF_HUB_OFFLINE: "1"
+      TRANSFORMERS_OFFLINE: "1"
+      HF_HUB_DISABLE_TELEMETRY: "1"
+      PDF_QA_TRACE: "0"
+      PDF_QA_TIMING: "0"
+    volumes:
+      - type: bind
+        source: ./src
+        target: /app/src
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ./scripts
+        target: /app/scripts
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: volume
+        source: model_cache
+        target: /app/hf_cache
+        read_only: true
+    networks: [review_only]
+    logging:
+      driver: none
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: 1
+              capabilities: [gpu]
+  gateway:
+    image: "${QUALITY_REVIEW_IMAGE_ID:?Set the existing immutable benchmark image ID}"
+    pull_policy: never
+    entrypoint: ["python", "-I", "-B"]
+    command: ["/app/scripts/review_gateway.py"]
+    runtime: runc
+    init: true
+    read_only: true
+    tmpfs:
+      - /tmp:rw,nosuid,nodev,size=16m
+    environment:
+      CUDA_VISIBLE_DEVICES: ""
+      NVIDIA_VISIBLE_DEVICES: void
+    ports:
+      - "127.0.0.1:8765:8765"
+    volumes:
+      - type: bind
+        source: ./scripts/review_gateway.py
+        target: /app/scripts/review_gateway.py
+        read_only: true
+        bind:
+          create_host_path: false
+    networks: [review_only, browser_entry]
+    sysctls:
+      net.ipv4.ip_forward: "0"
+      net.ipv6.conf.all.forwarding: "0"
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    logging:
+      driver: none
+networks:
+  review_only:
+    internal: true
+    enable_ipv6: false
+  browser_entry:
+    driver: bridge
+    internal: false
+    enable_ipv6: false
+volumes:
+  model_cache:
+    external: true
+    name: "${QUALITY_MODEL_CACHE_VOLUME:?Set the existing model-cache volume name}"

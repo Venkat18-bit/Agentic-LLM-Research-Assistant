@@ -1,0 +1,26 @@
+# Requires Compose >= 2.24.4. Merge after compose.quality-review.yaml.
+# Inherit the sole localhost publisher (fixed-target gateway); review stays internal-only.
+services:
+  review:
+    deploy: !reset null
+    devices: !reset []
+    runtime: runc
+    command: [scripts/smoke_review_browser.py, serve, --container-bind, --port, "8765", --deadline, "300"]
+    environment:
+      HF_HOME: /tmp/empty-hf-cache
+      CUDA_VISIBLE_DEVICES: ""
+      NVIDIA_VISIBLE_DEVICES: void
+    volumes: !override
+      - type: bind
+        source: ./src
+        target: /app/src
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ./scripts
+        target: /app/scripts
+        read_only: true
+        bind:
+          create_host_path: false
+volumes: !reset {}

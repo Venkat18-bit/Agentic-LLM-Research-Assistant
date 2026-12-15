@@ -1,0 +1,366 @@
+[
+  {
+    "id": "t19-train-1",
+    "category": "factual",
+    "question": "How many microscopes are available in Room H?",
+    "passages": [
+      "Room H contains six microscopes."
+    ],
+    "answer": "Source: S1\nAnswer: Six microscopes are available in Room H.",
+    "required": [
+      "six microscopes"
+    ],
+    "forbidden": [
+      "seven"
+    ]
+  },
+  {
+    "id": "t19-train-2",
+    "category": "condition",
+    "question": "Who may enter the museum archive?",
+    "passages": [
+      "Archive access is permitted to visitors holding a current research badge."
+    ],
+    "answer": "Source: S1\nAnswer: Visitors holding a current research badge may enter the archive.",
+    "required": [
+      "current research badge"
+    ],
+    "forbidden": [
+      "all visitors"
+    ]
+  },
+  {
+    "id": "t19-train-3",
+    "category": "missing",
+    "question": "What material is the sculpture made from?",
+    "passages": [
+      "The sculpture was installed in the east courtyard in 2018."
+    ],
+    "answer": "The provided passages are insufficient to answer this question.",
+    "required": [],
+    "forbidden": [
+      "bronze",
+      "marble"
+    ]
+  },
+  {
+    "id": "t19-train-4",
+    "category": "scope",
+    "question": "Does the tasting menu offer any nut-free desserts?",
+    "passages": [
+      "All three desserts on the tasting menu contain almonds."
+    ],
+    "answer": "Source: S1\nAnswer: No; all three desserts contain almonds.",
+    "required": [
+      "all three",
+      "almonds"
+    ],
+    "forbidden": [
+      "nut-free"
+    ]
+  },
+  {
+    "id": "t19-train-5",
+    "category": "citation",
+    "question": "Which platform handles the coastal train?",
+    "passages": [
+      "The mountain train uses platform 2.",
+      "The coastal train departs from platform 6."
+    ],
+    "answer": "Source: S2\nAnswer: The coastal train departs from platform 6.",
+    "required": [
+      "platform 6"
+    ],
+    "forbidden": [
+      "platform 2"
+    ]
+  },
+  {
+    "id": "t19-train-6",
+    "category": "condition",
+    "question": "When is the specimen suitable for this assay?",
+    "passages": [
+      "Assay suitability requires a specimen collected less than two hours before testing."
+    ],
+    "answer": "Source: S1\nAnswer: The specimen must have been collected less than two hours before testing.",
+    "required": [
+      "less than two hours"
+    ],
+    "forbidden": [
+      "any age"
+    ]
+  },
+  {
+    "id": "t19-train-7",
+    "category": "factual",
+    "question": "What unit is used on the rainfall chart?",
+    "passages": [
+      "Rainfall amounts on this chart are expressed in millimetres."
+    ],
+    "answer": "Source: S1\nAnswer: The chart uses millimetres.",
+    "required": [
+      "millimetres"
+    ],
+    "forbidden": [
+      "litres"
+    ]
+  },
+  {
+    "id": "t19-train-8",
+    "category": "missing",
+    "question": "How much does registration cost?",
+    "passages": [
+      "Registration closes on the final Friday of June."
+    ],
+    "answer": "The provided passages are insufficient to answer this question.",
+    "required": [],
+    "forbidden": [
+      "free",
+      "dollars"
+    ]
+  },
+  {
+    "id": "t19-train-9",
+    "category": "scope",
+    "question": "Are reusable cups mandatory at the festival?",
+    "passages": [
+      "Guests may bring reusable cups, but disposable cups are also available."
+    ],
+    "answer": "Source: S1\nAnswer: No; reusable cups are optional and disposable cups are available.",
+    "required": [
+      "optional"
+    ],
+    "forbidden": [
+      "mandatory"
+    ]
+  },
+  {
+    "id": "t19-train-10",
+    "category": "condition",
+    "question": "Which purchases qualify for a receipt-based refund?",
+    "passages": [
+      "Refunds with a receipt are offered for unopened purchases returned within fourteen days."
+    ],
+    "answer": "Source: S1\nAnswer: Unopened purchases returned within fourteen days qualify for a receipt-based refund.",
+    "required": [
+      "unopened",
+      "fourteen days"
+    ],
+    "forbidden": [
+      "opened purchases"
+    ]
+  },
+  {
+    "id": "t19-train-11",
+    "category": "citation",
+    "question": "What colour are emergency exit signs in this guide?",
+    "passages": [
+      "Blue arrows indicate walking tours.",
+      "Green signs mark emergency exits."
+    ],
+    "answer": "Source: S2\nAnswer: Emergency exit signs are green.",
+    "required": [
+      "green"
+    ],
+    "forbidden": [
+      "blue"
+    ]
+  },
+  {
+    "id": "t19-train-12",
+    "category": "missing",
+    "question": "How many people attended the workshop?",
+    "passages": [
+      "The workshop covered three techniques for watercolour painting."
+    ],
+    "answer": "The provided passages are insufficient to answer this question.",
+    "required": [],
+    "forbidden": [
+      "attendees",
+      "participants"
+    ]
+  },
+  {
+    "id": "t19-train-13",
+    "category": "factual",
+    "question": "Which month has the annual inventory?",
+    "passages": [
+      "Annual inventory is scheduled for November."
+    ],
+    "answer": "Source: S1\nAnswer: Annual inventory is in November.",
+    "required": [
+      "November"
+    ],
+    "forbidden": [
+      "December"
+    ]
+  },
+  {
+    "id": "t19-train-14",
+    "category": "condition",
+    "question": "What must be supplied to borrow the instrument?",
+    "passages": [
+      "Instrument loans require both a signed agreement and a refundable deposit."
+    ],
+    "answer": "Source: S1\nAnswer: A signed agreement and a refundable deposit are required.",
+    "required": [
+      "signed agreement",
+      "refundable deposit"
+    ],
+    "forbidden": [
+      "agreement alone"
+    ]
+  },
+  {
+    "id": "t19-train-15",
+    "category": "scope",
+    "question": "Does the grant cover international airfare?",
+    "passages": [
+      "Eligible expenses are local accommodation and conference fees; airfare is excluded."
+    ],
+    "answer": "Source: S1\nAnswer: No; airfare is excluded from eligible expenses.",
+    "required": [
+      "airfare is excluded"
+    ],
+    "forbidden": [
+      "airfare is covered"
+    ]
+  },
+  {
+    "id": "t19-train-16",
+    "category": "citation",
+    "question": "Where are the atlases shelved?",
+    "passages": [
+      "Poetry is on the upper mezzanine.",
+      "Atlases occupy the ground-floor reference alcove."
+    ],
+    "answer": "Source: S2\nAnswer: Atlases are in the ground-floor reference alcove.",
+    "required": [
+      "ground-floor reference alcove"
+    ],
+    "forbidden": [
+      "upper mezzanine"
+    ]
+  },
+  {
+    "id": "t19-train-17",
+    "category": "missing",
+    "question": "What is the concentration of the dye solution?",
+    "passages": [
+      "The dye solution is stored in a clear glass bottle with a white cap."
+    ],
+    "answer": "The provided passages are insufficient to answer this question.",
+    "required": [],
+    "forbidden": [
+      "percent",
+      "molar"
+    ]
+  },
+  {
+    "id": "t19-train-18",
+    "category": "condition",
+    "question": "How does a team qualify for the final presentation?",
+    "passages": [
+      "A team qualifies after submitting its portfolio and receiving approval from two assessors."
+    ],
+    "answer": "Source: S1\nAnswer: It must submit its portfolio and receive approval from two assessors.",
+    "required": [
+      "portfolio",
+      "two assessors"
+    ],
+    "forbidden": [
+      "one assessor"
+    ]
+  },
+  {
+    "id": "t19-train-19",
+    "category": "factual",
+    "question": "How many lanes does the training pool have?",
+    "passages": [
+      "The training pool has eight marked lanes."
+    ],
+    "answer": "Source: S1\nAnswer: The training pool has eight lanes.",
+    "required": [
+      "eight lanes"
+    ],
+    "forbidden": [
+      "ten lanes"
+    ]
+  },
+  {
+    "id": "t19-train-20",
+    "category": "scope",
+    "question": "Can the discount be combined with a voucher?",
+    "passages": [
+      "The discount cannot be combined with vouchers or other promotional offers."
+    ],
+    "answer": "Source: S1\nAnswer: No; the discount cannot be combined with a voucher.",
+    "required": [
+      "cannot be combined"
+    ],
+    "forbidden": [
+      "can be combined"
+    ]
+  },
+  {
+    "id": "t19-train-21",
+    "category": "citation",
+    "question": "Which bus serves the botanical garden?",
+    "passages": [
+      "Route 14 serves the airport.",
+      "Route 39 stops at the botanical garden."
+    ],
+    "answer": "Source: S2\nAnswer: Route 39 serves the botanical garden.",
+    "required": [
+      "Route 39"
+    ],
+    "forbidden": [
+      "Route 14"
+    ]
+  },
+  {
+    "id": "t19-train-22",
+    "category": "missing",
+    "question": "What is the tensile strength of the fabric?",
+    "passages": [
+      "The fabric sample is woven from linen and has a blue border."
+    ],
+    "answer": "The provided passages are insufficient to answer this question.",
+    "required": [],
+    "forbidden": [
+      "megapascals",
+      "strength is"
+    ]
+  },
+  {
+    "id": "t19-train-23",
+    "category": "condition",
+    "question": "What permits use of the telescope after dusk?",
+    "passages": [
+      "After-dusk telescope sessions require an astronomer on site and clear-weather clearance."
+    ],
+    "answer": "Source: S1\nAnswer: An astronomer must be on site and clear-weather clearance is required.",
+    "required": [
+      "astronomer",
+      "clear-weather clearance"
+    ],
+    "forbidden": [
+      "unrestricted access"
+    ]
+  },
+  {
+    "id": "t19-train-24",
+    "category": "scope",
+    "question": "Do all survey responses need to be signed?",
+    "passages": [
+      "Signatures are optional; unsigned survey responses are accepted."
+    ],
+    "answer": "Source: S1\nAnswer: No; unsigned responses are accepted and signatures are optional.",
+    "required": [
+      "optional"
+    ],
+    "forbidden": [
+      "must be signed"
+    ]
+  }
+]

@@ -1,0 +1,154 @@
+[
+  {
+    "id": "t19-heldout-1",
+    "category": "condition",
+    "question": "Under which circumstances is the greenhouse vent opened?",
+    "passages": [
+      "Staff open the greenhouse vent when indoor humidity exceeds 80 percent and the outdoor sensor reports no frost."
+    ],
+    "answer": "Source: S1\nAnswer: The vent is opened when humidity exceeds 80 percent and no outdoor frost is reported.",
+    "required": [
+      "exceeds 80 percent",
+      "no frost"
+    ],
+    "forbidden": [
+      "regardless of frost"
+    ]
+  },
+  {
+    "id": "t19-heldout-2",
+    "category": "missing",
+    "question": "Which manufacturer supplied the exhibition projectors?",
+    "passages": [
+      "Two projectors illuminate the west gallery ceiling."
+    ],
+    "answer": "The provided passages are insufficient to answer this question.",
+    "required": [],
+    "forbidden": [
+      "manufactured by"
+    ]
+  },
+  {
+    "id": "t19-heldout-3",
+    "category": "scope",
+    "question": "Is weekend delivery included in the standard postage price?",
+    "passages": [
+      "Standard postage covers weekday delivery; weekend service carries a separate charge."
+    ],
+    "answer": "Source: S1\nAnswer: No; weekend service carries a separate charge.",
+    "required": [
+      "separate charge"
+    ],
+    "forbidden": [
+      "included"
+    ]
+  },
+  {
+    "id": "t19-heldout-4",
+    "category": "citation",
+    "question": "Which ingredient provides the sour taste?",
+    "passages": [
+      "Paprika supplies the red colour.",
+      "Tamarind supplies the sour taste."
+    ],
+    "answer": "Source: S2\nAnswer: Tamarind provides the sour taste.",
+    "required": [
+      "Tamarind"
+    ],
+    "forbidden": [
+      "Paprika"
+    ]
+  },
+  {
+    "id": "t19-heldout-5",
+    "category": "factual",
+    "question": "What voltage is printed on the inspection label?",
+    "passages": [
+      "The inspection label reads: nominal input 24 volts DC."
+    ],
+    "answer": "Source: S1\nAnswer: The nominal input is 24 volts DC.",
+    "required": [
+      "24 volts DC"
+    ],
+    "forbidden": [
+      "240 volts"
+    ]
+  },
+  {
+    "id": "t19-heldout-6",
+    "category": "condition",
+    "question": "When may a booking be transferred to another person?",
+    "passages": [
+      "Transfers are accepted before noon on the preceding business day with written consent from the original guest."
+    ],
+    "answer": "Source: S1\nAnswer: A transfer requires written consent from the original guest and submission before noon on the preceding business day.",
+    "required": [
+      "written consent",
+      "before noon",
+      "preceding business day"
+    ],
+    "forbidden": [
+      "any time"
+    ]
+  },
+  {
+    "id": "t19-heldout-7",
+    "category": "missing",
+    "question": "What is the total construction budget for the pavilion?",
+    "passages": [
+      "The pavilion design contains a shaded terrace and two entrances."
+    ],
+    "answer": "The provided passages are insufficient to answer this question.",
+    "required": [],
+    "forbidden": [
+      "budget is"
+    ]
+  },
+  {
+    "id": "t19-heldout-8",
+    "category": "scope",
+    "question": "Does the licence permit redistribution of the photographs?",
+    "passages": [
+      "The licence permits personal display but forbids redistribution of the photographs."
+    ],
+    "answer": "Source: S1\nAnswer: No; redistribution is forbidden.",
+    "required": [
+      "redistribution is forbidden"
+    ],
+    "forbidden": [
+      "redistribution is permitted"
+    ]
+  },
+  {
+    "id": "t19-heldout-9",
+    "category": "citation",
+    "question": "Which enclosure contains the nocturnal animals?",
+    "passages": [
+      "Enclosure B houses aquatic birds.",
+      "Enclosure F is reserved for nocturnal animals."
+    ],
+    "answer": "Source: S2\nAnswer: The nocturnal animals are in enclosure F.",
+    "required": [
+      "enclosure F"
+    ],
+    "forbidden": [
+      "enclosure B"
+    ]
+  },
+  {
+    "id": "t19-heldout-10",
+    "category": "condition",
+    "question": "What is needed for the sample to receive a priority analysis slot?",
+    "passages": [
+      "Priority analysis is assigned to samples accompanied by a clinician request and a completed chain-of-custody form."
+    ],
+    "answer": "Source: S1\nAnswer: A clinician request and a completed chain-of-custody form are required.",
+    "required": [
+      "clinician request",
+      "chain-of-custody form"
+    ],
+    "forbidden": [
+      "request alone"
+    ]
+  }
+]

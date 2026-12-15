@@ -6,6 +6,9 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from agentic_llm_research_assistant.models.precision import (
+    Precision, process_configuration, require_quantization_dependencies,
+)
 from agentic_llm_research_assistant.models.runtime import get_model
 from agentic_llm_research_assistant.models.timing import span
 
@@ -24,34 +27,71 @@ class GenerationResult:
 
 def _load_qwen(local_files_only: bool) -> tuple[Any, Any]:
     """Load the tokenizer and CUDA model as one reusable bundle."""
+    config = process_configuration()
+    if config.precision != Precision.FP16:
+        require_quantization_dependencies()
     import torch
 
     if not torch.cuda.is_available():
         raise RuntimeError("CUDA is unavailable; a CUDA-enabled GPU is required.")
     from transformers import AutoModelForCausalLM, AutoTokenizer
 
+    revision_args = {"revision": config.revision} if config.revision else {}
     tokenizer = AutoTokenizer.from_pretrained(
         MODEL_ID, cache_dir=str(CACHE_DIR), trust_remote_code=False,
         local_files_only=local_files_only,
+        **revision_args,
     )
-    model = AutoModelForCausalLM.from_pretrained(
-        MODEL_ID, cache_dir=str(CACHE_DIR), use_safetensors=True,
+    model_args = dict(
+        cache_dir=str(CACHE_DIR), use_safetensors=True,
         dtype=torch.float16, trust_remote_code=False,
         local_files_only=local_files_only,
-    ).to(torch.device("cuda:0"))
+        **revision_args,
+    )
+    if config.precision != Precision.FP16:
+        from transformers import BitsAndBytesConfig
+
+        quantization = (BitsAndBytesConfig(load_in_8bit=True)
+                        if config.precision == Precision.INT8 else BitsAndBytesConfig(
+                            load_in_4bit=True, bnb_4bit_quant_type="nf4",
+                            bnb_4bit_compute_dtype=torch.float16,
+                            bnb_4bit_use_double_quant=False,
+                        ))
+        model_args.update(quantization_config=quantization, device_map={"": 0})
+    model = AutoModelForCausalLM.from_pretrained(MODEL_ID, **model_args)
+    if config.precision == Precision.FP16:
+        model = model.to(torch.device("cuda:0"))
+    else:
+        placements = getattr(model, "hf_device_map", {})
+        if (str(model.device) != "cuda:0" or
+                any(str(device) not in {"0", "cuda:0"} for device in placements.values())):
+            raise RuntimeError("Quantized Qwen must reside entirely on CUDA device 0.")
     model.eval()
     return tokenizer, model
+
+
+def load_qwen(
+    *, local_files_only: bool = False, precision: str | Precision | None = None,
+    revision: str | None = None,
+) -> tuple[Any, Any]:
+    """Select process precision once and guard cached bundles against mismatches."""
+    config = process_configuration(precision, revision)
+    return get_model("qwen", lambda: _load_qwen(local_files_only), configuration=config)
 
 
 def generate_chat(
     messages: list[dict[str, str]], *, max_new_tokens: int = 96,
     local_files_only: bool = False,
     allowed_responses: tuple[str, ...] | None = None,
+    precision: str | Precision | None = None,
+    revision: str | None = None,
 ) -> GenerationResult:
     """Generate greedily, reusing the API's model bundle when its cache is active."""
     import torch
 
-    tokenizer, model = get_model("qwen", lambda: _load_qwen(local_files_only))
+    tokenizer, model = load_qwen(
+        local_files_only=local_files_only, precision=precision, revision=revision,
+    )
     with span("qwen_generation"):
         chat = tokenizer.apply_chat_template(
             messages, tokenize=False, add_generation_prompt=True
