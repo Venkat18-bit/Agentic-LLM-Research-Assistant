@@ -1,0 +1,7 @@
+# Independent, model-free lifecycle. Merge after the base and smoke overrides.
+# Retain the smoke override's CPU-only services and absence of cache volumes.
+services:
+  review:
+    command: [scripts/check_review_network.py, serve]
+    stdin_open: false
+    tty: false

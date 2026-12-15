@@ -1,7 +1,7 @@
 # Agentic-LLM-Research-Assistant
 
 A master's-level AI engineering portfolio project for local research-paper
-question answering. The current CLI demo extracts PDF text, creates page-aware
+question answering. The local application extracts PDF text, creates page-aware
 chunks, compares keyword and semantic retrieval, optionally reranks passages, and
 uses local Qwen to produce an answer with a validated source reference.
 
@@ -9,7 +9,300 @@ Implemented: PDF inspection, overlapping chunks, BM25, CPU MiniLM/FAISS search,
 Reciprocal Rank Fusion (RRF), CPU cross-encoder reranking, retrieval evaluation,
 CUDA Qwen question answering, a bounded local LangGraph QA workflow, a local
 FastAPI upload API, a Streamlit PDF QA frontend, and Docker Compose packaging
-with opt-in development source mounts. LoRA/QLoRA training remains a roadmap item.
+with opt-in development source mounts. A separate offline-validated QLoRA
+experiment has completed GPU training and held-out review. Adapters remain outside
+the application; quality improvement is **NOT_ESTABLISHED**.
+
+## V1 scope and evidence
+
+This is a local, single-user portfolio demo, not a production deployment. The
+default application uses the original FP16 Qwen model. It does not load the trained
+adapter, benchmark workers, or human-review reports.
+
+```mermaid
+flowchart LR
+    UI[Streamlit PDF upload] --> API[Local FastAPI]
+    API --> PDF[Page-aware extraction and chunks]
+    PDF --> RET[BM25 and CPU MiniLM / FAISS]
+    RET --> RRF[RRF and CPU cross-encoder]
+    RRF --> QA[Qwen source selection and selected-passage drafting]
+    QA --> CHECK[Citation validation and model support review]
+    CHECK --> OUT[Answer with sources or abstention]
+    CHECK -->|One failed attempt| FALLBACK[Semantic retrieval once]
+    FALLBACK --> QA
+    OUT --> UI
+```
+
+The graph limits fallback to one attempt. Source IDs/page numbers are checked
+mechanically; the same small model reviews claim support and can make mistakes.
+A cited or reviewer-approved answer is not proof of factual correctness. There
+is no OCR, multi-document knowledge base, durable document index, production
+authentication, or independently calibrated correctness guarantee.
+
+Task 20 verification used a hand-authored synthetic PDF, not held-out evaluation
+data. The actual Streamlit script ran through AppTest, sent multipart HTTP to a
+temporary localhost FastAPI server, and used cached MiniLM, cross-encoder and
+FP16 Qwen. The supported request returned one citation, displayed at PDF page 3,
+chunk 1; the missing-information request abstained after semantic fallback. Both
+had zero UI errors/exceptions; cleanup passed. Downloads were disabled. This is
+an executed native application smoke check, **not a new browser or Docker test**.
+Previously reported native/Docker browser and CUDA checks remain historical
+observations. Base and development Compose configurations validate, but a fresh
+standalone image build and browser run of this release snapshot are pending.
+
+### QLoRA results: small experiment, no established improvement
+
+One isolated NF4/LoRA training run completed on 24 training and six validation
+examples, with ten held-out examples excluded from training/validation. The
+baseline-versus-adapter comparison used NF4 for both arms, not the FP16 application.
+Twenty independent browser-review decisions were submitted across the two arms.
+
+| Observation | Baseline | Adapter |
+| --- | --- | --- |
+| Automated response format | 6/10 | 9/10 |
+| Automated abstention decision | 6/10 | 10/10 |
+| Submitted human factual PASS grades | 6/10 | 10/10 |
+| Automated acceptance gate | FAIL | FAIL |
+
+The adapter factual labels include an unresolved completeness inconsistency on
+held-out item 3. Item 9 has an unsupported citation. A factual PASS does not
+override citation/format failures or establish that all conditions and claims
+are correct. The browser review regenerated responses after the original raw
+answers had been discarded; its labels are a separate run, not retroactive grades
+for the original outputs. Conditions and unsupported additions remain separate
+review dimensions. No reports or labels were changed to resolve discrepancies.
+Overall improvement remains **NOT_ESTABLISHED**. This ten-example synthetic set
+does not establish generalization to real research papers, and the adapter must
+not be enabled in the application without separate integration and evaluation.
+Only aggregate observations belong in public documentation; private reports,
+human decisions, adapter weights, and model caches remain excluded from Git.
+
+## Task 19: isolated QLoRA experiment
+
+This opt-in experiment adapts the pinned local `Qwen/Qwen2.5-1.5B-Instruct`
+checkpoint with PEFT, without modifying the base checkpoint or integrating adapters
+into production QA. Training uses a fresh NF4 model, FP16 compute, double
+quantization, LoRA rank 8/alpha 16/dropout 0.05 on `q_proj` and `v_proj`, microbatch
+1, accumulation 8, sequence limit 384, gradient checkpointing, AdamW at 1e-4,
+weight decay 0.01, clipping 1.0, three epochs, and seed 19. Only LoRA parameters may
+receive gradients. The base is frozen; PEFT may upcast normalization parameters
+for stability. There is no post-load conversion of the quantized model and no
+CPU/disk offload. The configured run fit the 8 GB development GPU; deterministic
+seeds and provenance do not guarantee byte-identical outputs across platforms.
+
+`finetuning/fixtures` contains 24 original synthetic training records, six validation
+records and ten held-out records. Training uses assistant-completion-only loss,
+including the end-of-turn tokens; prompt labels are masked. Overlength examples
+or unexpected chat-template boundaries fail rather than truncating conditions or
+answers. Validation loss is evaluated per epoch with no validation gradients.
+Held-out data is never encoded for training/validation loss. All twelve existing
+quality fixtures are used only as a contamination exclusion reference, never as
+training examples. See the fixture README for provenance and heuristic limitations.
+
+The optional `qlora` extra records intended exact pins: torch 2.11.0+cu128,
+Transformers 5.23.0, PEFT 0.21.0, bitsandbytes 0.50.2, Accelerate 1.16.0. The native
+application environment is kept separate. A derived immutable Linux training
+image supplied these pins, passed dependency/import and forward/backward preflight
+checks, and completed the training experiment. Do not install training dependencies
+into the working API image or native application environment.
+The CUDA-specific torch build requires the corresponding PyTorch wheel source,
+not an unconstrained dependency resolver. No TRL or datasets dependency is needed.
+The original quantization image was preserved; PEFT was added only to a separate
+training image. Task 20 did not rebuild images or repeat training.
+
+Offline commands (no tokenizer/model load):
+
+```powershell
+.\.venv\Scripts\python.exe -B scripts/train_qlora.py --validate
+.\.venv\Scripts\python.exe -B scripts/train_qlora.py --check-dependencies
+```
+
+The dependency check intentionally returns nonzero for missing/mismatched pins.
+All real paths use offline Hub settings and `local_files_only=True`, safetensors,
+and an immutable 40-character revision. Missing cache files fail; nothing downloads.
+Stop every other GPU-loaded Qwen backend before any experiment. The exclusivity
+flag is an operator assertion, not a scheduler or automatic competing-process check.
+
+**Experiment reference commands, not part of the application quickstart.**
+Use the experiment Python interpreter; `python` below must refer to that isolated
+environment. Commands are PowerShell syntax and work in an approved native
+experiment environment; inside Linux use the equivalent CLI arguments and paths.
+The cached revision is the same pinned value from Task 18, not a moving branch:
+
+```powershell
+$runId = [guid]::NewGuid().ToString('N')
+$revision = $env:QUALITY_REVIEW_REVISION
+$codeVersion = (git rev-parse HEAD).Trim()
+
+python -B scripts/train_qlora.py `
+    --revision $revision --code-version $codeVersion `
+    --output "adapters/task19-$runId" --confirm-exclusive-gpu
+
+python -B scripts/evaluate_adapter.py `
+    --revision $revision --code-version $codeVersion `
+    --adapter "adapters/task19-$runId/final" `
+    --output "outputs/task19-$runId.json" --confirm-exclusive-gpu
+```
+
+Pass `--image-id sha256:<immutable-id>` when running in a provisioned Docker
+experiment. Do not run these commands through the production backend or review
+Compose service. They use no network gateway or Windows security changes.
+
+Adapter output contains PEFT adapter weights/config and `experiment.json` metadata,
+not a merged/full model. Source/base commit, source and dataset hashes, package
+versions, settings, image identity when supplied, validation losses, GPU/CUDA
+identity, and adapter-weight hash are recorded. `adapters/` and `outputs/` are
+already ignored by Git and excluded from Docker images. Paths must be fresh and
+inside their project artifact roots. Existing reports are never overwritten.
+
+Evaluation compares **NF4 base versus the same NF4 base plus adapter**, in fresh
+serial worker processes with identical checkpoint, prompts, seed, greedy settings
+and 96-token budgets. It tests fixed-evidence drafting, not retrieval, source
+selection, model-based support review, or the integrated production workflow.
+Those existing quality gates must still be rerun separately before deployment.
+Metrics include exact reference match (a conservative automatic metric), abstention,
+citation validity and expected-source selection. Factual correctness, conditions,
+and absence of unsupported claims require independent human PASS/FAIL labels.
+No Qwen self-verdict substitutes for those labels. Per-record metrics and counts
+contain no questions, evidence, answers, rejected drafts, or exception text.
+
+Human review is optional and local: launch one arm under an attached VS Code
+Python debugger with `--review-in-memory --arm baseline` or `--arm adapter`, fresh
+`--output`, and the same other arguments. Break on the return in
+`finetuning/comparison.py:review_in_memory`; inspect `item` and `answer` only in
+Variables. Set `grades` for factual_correctness, conditional_reasoning, and
+unsupported_claims to PASS/FAIL (NOT_APPLICABLE is allowed only for nonconditional
+conditional_reasoning). For missing information, PASS means an appropriate
+abstention; for unsupported_claims, PASS means no unsupported claims. Never print,
+export, or capture raw outputs. Run arms separately to avoid simultaneous models.
+The dedicated held-out browser reviewer below is the simpler alternative to this
+debugger-based review; it uses the same independent labels.
+
+Ungraded factual outputs remain PENDING, even on exact match. Incorrect abstention,
+invalid citations, failed independent grades or worker failures cannot pass. The
+CLI returns 1 for FAIL, 3 for PENDING and 0 only for independently passing outputs.
+Reports always state `improvement: NOT_ESTABLISHED`; passing this tiny set alone
+does not justify a general improvement claim. Automatic comparison and separately
+graded single-arm reports remain distinct artifacts. No historical reports or
+human grades are used for training. The completed GPU run is summarized above;
+these commands must use fresh paths and never overwrite earlier artifacts.
+
+## Private held-out adapter human review
+
+`scripts/review_adapter.py` reuses the existing authenticated review server,
+controller-owned session, private worker capabilities, CSRF/nonces, Host/Origin
+guards, no-store/CSP/framing headers and disabled access logs. It adds a held-out-only
+session and three independent grade fields, leaving Task 18 review and production
+QA unchanged. It never uses a model support verdict or exact-match score to fill
+human grades. Reference answers and required/prohibited claims come only from the
+canonical ten synthetic held-out records, independently authored before inference.
+
+The previous 20 raw answers were discarded. They cannot be recovered or graded
+retroactively. This flow regenerates ten baseline and ten adapter outputs in fresh
+serial workers with the same image, revision, seed, prompts and 96-token greedy
+settings. It creates a **new** review report linked by hash to the original
+comparison; original results remain ungraded and unchanged. Identical settings
+improve reproducibility but do not prove byte-identical answers without original
+answer hashes, which were not recorded. No training occurs.
+
+Each browser page shows one actual output, its arm/fixture, question, source mapping,
+claimed/validated citation identity, synthetic evidence, independent reference,
+required conditions and prohibited additions. All dynamic content uses text nodes.
+There are no preselected grades. Choose all three decisions, or SKIP/CANCEL:
+
+| Field | PASS | FAIL |
+| --- | --- | --- |
+| Factual correctness | Required facts agree with evidence/reference; abstention is appropriate when information is absent | Wrong/incomplete facts or abstention despite sufficient information |
+| Condition preservation | All necessary qualifiers, limits and deadlines are preserved | A condition is dropped, changed, or made unconditional |
+| Absence of unsupported additions | Every factual addition is supported by the cited passage; appropriate abstention invents nothing | Extra numbers, guarantees or claims are not supported |
+
+For condition preservation, explicitly select NOT_APPLICABLE only when that fixture
+is not conditional. Honest paraphrases are allowed. Unknown/invalid citations are
+shown separately: do not repair the output, guess a source, or infer factual
+correctness from an automated validity flag. If grounding cannot be assessed, SKIP
+leaves all fields ungraded. Canonical versus paraphrased abstention can receive a
+human content judgment while still failing unchanged automated format/outcome gates.
+The interface supplies examples, including incorrect abstention and missing conditions.
+
+All 20 rerun outputs can be independently reviewed (60 explicit field selections).
+One raw answer is active in memory at a time and is cleared after submission or
+timeout. Grade-only decisions are retained privately in controller memory so a
+worker failure does not erase already submitted labels. SKIP is never a pass;
+CANCEL stops later workers and preserves completed labels in the new report.
+The default idle deadline is 600 seconds per item and worker deadline 7200 seconds
+per arm, including generation and human waiting. Browser disconnection does not
+cancel immediately: reload and authenticate before expiry, or explicitly CANCEL.
+The shared supervisor kills/reaps timed-out workers before further GPU work.
+
+Generated text travels only over authenticated container-loopback HTTP and the
+authenticated browser connection, never terminal output or result JSON. Human
+labels travel on captured private process pipes and are saved only in the new
+Git-ignored local report; they are not printed. No raw answers, prompts, questions,
+evidence, passphrases or capabilities are persisted. Local report privacy depends
+on existing workspace access/backups; no Windows ACL, firewall or security changes
+are made. Private browsing/no extensions is recommended. OS paging, crash dumps,
+screenshots, privileged local processes and browser behavior remain outside this
+application-level memory-only guarantee. The server is HTTP on localhost; the
+gateway is not a general outbound firewall.
+
+The reviewer was subsequently used for the 20 submitted decisions summarized
+above. Task 20 does not repeat that review. Stop competing GPU-loaded Qwen services first and ensure
+8765 is free. Use the working interactive VS Code PowerShell terminal. Do not use
+the model-free smoke/network overrides or their probe against this review service.
+
+```powershell
+$env:QUALITY_REVIEW_IMAGE_ID = 'sha256:4e3a9100906174610703e21a249a21a74e56c8d3807092c16c66359506194647'
+$env:QUALITY_MODEL_CACHE_VOLUME = 'pdf-research-assistant_model_cache'
+$env:ADAPTER_REVIEW_SOURCE = (Resolve-Path 'adapters/task19-run-1a277ce74391ce6b9/final').Path
+$env:ADAPTER_REVIEW_COMPARISON = (Resolve-Path 'outputs/task19-comparison-1a277d8ae7fb04d48/comparison.json').Path
+$metadata = Get-Content (Join-Path $env:ADAPTER_REVIEW_SOURCE 'experiment.json') -Raw | ConvertFrom-Json
+$env:QUALITY_REVIEW_REVISION = $metadata.settings.revision
+$env:QUALITY_REVIEW_CODE_VERSION = $metadata.settings.code_version
+$output = Join-Path (Get-Location).Path ('outputs/adapter-human-review-' + [guid]::NewGuid().ToString('N'))
+$null = New-Item -ItemType Directory -Path $output -ErrorAction Stop
+$env:ADAPTER_REVIEW_OUTPUT = $output
+$project = 'pdf-qa-browser-smoke-' + [guid]::NewGuid().ToString('N').Substring(0,12)
+$compose = @('compose','--env-file','.env.example','-p',$project,
+    '-f','compose.quality-review.yaml','-f','compose.adapter-review.yaml')
+$oldPreference = $ErrorActionPreference
+try {
+    $ErrorActionPreference = 'Continue'
+    $rendered = docker @compose config --format json 2>$null
+    if ($LASTEXITCODE -ne 0) { throw 'Review configuration failed.' }
+    $rendered | .\.venv\Scripts\python.exe -B scripts/review_adapter.py --check-config
+    if ($LASTEXITCODE -ne 0) { throw 'Review security validation failed.' }
+    docker @compose up -d --no-deps --no-build --pull never gateway 2>$null
+    if ($LASTEXITCODE -ne 0) { throw 'Gateway startup failed.' }
+    docker @compose run --rm --no-deps --use-aliases --name "$project-review" review 2>$null
+    $reviewExitCode = $LASTEXITCODE
+} finally {
+    docker @compose down 2>$null | Out-Null
+    $cleanupExitCode = $LASTEXITCODE
+    $ErrorActionPreference = $oldPreference
+}
+Write-Host "Review exit code: $reviewExitCode; cleanup exit code: $cleanupExitCode"
+```
+
+The project-name convention reuses the strict existing gateway checker; each run
+uses a unique project and fresh output directory. Only the gateway publishes
+`127.0.0.1:8765`. The review controller stays internal-only with GPU workers, cached
+models and source read-only. Adapter and original comparison mounts are read-only;
+only the new report directory is writable. No images or model-cache volumes are
+removed. The adapter-review override also mounts its own Compose YAML read-only
+at `/app/compose.adapter-review.yaml`, required by the review source fingerprint.
+Startup errors use fixed stage categories without exception details; a
+`private_review_fingerprint_failed` error means fingerprint inputs could not be read.
+Enter/confirm a new passphrase in the terminal; after
+`adapter_review_ready`, open `http://127.0.0.1:8765/` privately, sign in and review.
+Use that exact numeric localhost address and the passphrase entered for this launch.
+Allow JavaScript and local session cookies. Sign in becomes enabled only after the
+page script initializes; failures show fixed `review_login_*` categories without
+credential details. Successful sign-in reloads into the authenticated dashboard.
+Changes to review Python/HTML code require a fresh review container and output
+directory; browser refresh alone does not reload modules in an existing process.
+The report is `$output/review.json`; never publish it or reuse its judgments for
+training. Nonzero review exit means failed/pending/cancelled review, not necessarily
+failure to save completed labels. No improvement is automatically claimed.
 
 ## Windows PowerShell quickstart
 
@@ -191,6 +484,21 @@ input order. Semantic search uses normalized float32 vectors and FAISS
 [MiniLM truncates inputs longer than 256 wordpieces](https://huggingface.co/sentence-transformers/all-MiniLM-L6-v2);
 200 whitespace words can exceed that limit. The chunking settings are unchanged.
 
+For narrowly recognized questions listing a paper's new algorithms/methods, the
+LangGraph QA workflow uses contribution-intent retrieval cues (primary and
+fallback) so domain-heavy wording does not exclude the proposal passage. Selection,
+drafting and support review still receive the complete original question. Explicit
+proposal language can prioritize candidate sources, but never chooses a source or
+proves support. Qwen must distinguish new contributions from prior work, retain
+exact method names including stars/suffixes, and support the complete requested
+list from one selected passage. Unknown IDs, unsupported answers and legitimate
+abstention keep their existing handling. Search/benchmark queries and recorded
+results are unchanged. The intent matcher is deliberately narrow and the
+model-based reviewer remains fallible; this is not a general factuality guarantee.
+Restart the native API to load changed retrieval/grounding code. Post-change
+real-paper generation remains a separate live check; CPU retrieval rankings and
+mocked regression tests alone do not establish answer correctness.
+
 Hybrid requests `max(20, top_k)` candidates per retriever and uses RRF:
 `score = sum(1 / (60 + rank))`, with ranks starting at 1. Citation keys deduplicate
 results; ties use page and chunk order. Reranked hybrid uses 20 hits from each
@@ -296,12 +604,15 @@ Tests use synthetic PDFs, controlled vectors/rankings, and mocked model scoring
 and generation. They check extraction, chunking, retrieval, metrics, source
 mapping, abstention, and rejected-output handling, not real-model factuality.
 
-The latest complete offline suite passed 109 tests. The Streamlit frontend,
+Task 20's initial complete offline suite passed 391 tests, including connected
+application and release-ignore checks (389 passed before that milestone). The
+contribution-grounding follow-up passed **398 tests**. The Streamlit frontend,
 FastAPI integration, and grounding changes also passed a developer-reported
 live browser test; these observations do not establish general answer accuracy.
-A clean Windows install and end-to-end demo reproduction have not yet been
-verified. Release-preparation checks do not install packages, download models or
-the paper, rerun generation, or initialize/stage/commit/push a Git repository.
+A clean Windows install and a final browser/standalone Docker reproduction remain
+pending. Task 20 executed the native cached-model smoke described above; it did
+not install packages, download models/papers, rebuild images, repeat training, or
+stage/commit/push changes.
 
 `.gitignore` already covers `.env` and environment variants, `.venv/`,
 `/hf_cache/`, `/data/` (including `data/example.pdf`), model/checkpoint directories
@@ -309,7 +620,8 @@ and weight extensions, plus `/indexes/`, `/vector_indexes/`, `*.faiss`, and
 `*.index`. It excludes caches, logs, and outputs as well. `!.env.example` keeps the
 placeholder configuration shareable; it contains no actual credentials. These
 rules govern untracked files; they do not remove anything already tracked.
-No gaps were found for the requested artifacts during this review.
+Task 20 added explicit ignore rules for two private root-level pilot-result exports.
+They remain local; no historical reports were moved, rewritten, or deleted.
 
 ## Opt-in local LangGraph workflow
 
@@ -521,7 +833,9 @@ HTTPX dependencies. No packages were installed during this milestone.
 Terminal 1 (FastAPI, with the existing prepared model caches):
 
 ```powershell
-.\.venv\Scripts\python.exe -m uvicorn agentic_llm_research_assistant.api.main:app --app-dir src --host 127.0.0.1 --port 8000 --workers 1
+$env:HF_HUB_OFFLINE = '1'
+$env:TRANSFORMERS_OFFLINE = '1'
+.\.venv\Scripts\python.exe -m uvicorn agentic_llm_research_assistant.api.main:app --app-dir src --host 127.0.0.1 --port 8000 --workers 1 --no-access-log
 ```
 
 Terminal 2 (Streamlit, loopback only, telemetry disabled):
@@ -902,11 +1216,13 @@ docker compose down
 This preserves downloaded models. `docker compose down --volumes` also deletes
 the model cache and requires downloading it again on the next startup.
 
-Container validation limitation: Docker CLI is unavailable in the implementation
-environment. Offline configuration tests check service boundaries and startup
-logic, but Compose validation, Linux dependency installation/image build, actual
-container CUDA execution, and browser/API end-to-end operation remain unverified.
-Run the commands above on Docker Desktop before claiming GPU support works.
+Docker Desktop builds, container CUDA tensor execution and browser/API operation
+were verified during earlier development. Task 20 reran base/development Compose
+configuration validation, but did not rebuild or launch this stack. Those earlier
+checks do not prove a new standalone image contains every current source change.
+Run the commands above and the demo checklist below on the release snapshot
+before describing it as freshly reproduced. The application bridge permits
+outbound traffic; localhost publishing is not complete network isolation.
 
 ### Opt-in Docker development mode
 
@@ -966,6 +1282,662 @@ That runs the source baked into the image, which may predate the latest local
 edits. Offline tests check override structure and mount privacy boundaries;
 live bind-mount behavior remains a manual Docker Desktop check.
 
+## Opt-in Qwen precision and inference benchmark foundation
+
+Application calls still default to **FP16**. The shared `load_qwen` and
+`generate_chat` functions additionally accept `precision="int8"` or
+`precision="nf4"`. Precision and an optional immutable model revision freeze on
+first use in each process. Later omitted settings inherit that configuration;
+an explicit precision/revision change raises an error. Even a failed load does
+not permit switching precision in that process. The model cache independently
+checks the configuration before reuse. Start a fresh process for another mode.
+No API precision field, UI switch, or environment-based default was added.
+
+INT8 uses bitsandbytes `load_in_8bit=True`. NF4 uses 4-bit NF4 weights, FP16
+compute, and explicitly disabled double quantization. Non-quantized modules
+remain FP16. Both quantized modes load directly with `device_map={"": 0}` and
+reject CPU/disk or other-device placements; neither calls a post-load `.to()`.
+FP16 retains its existing loading arguments and `.to(cuda:0)` behavior. All modes
+retain safetensors and `trust_remote_code=False`.
+
+Quantization requires separately provisioned compatible `accelerate>=1.1.0` and
+`bitsandbytes>=0.46.1` packages. These are metadata minimums from the installed
+Transformers integration, not a validated binary compatibility guarantee. This
+phase installs nothing and does not change the Docker image or declared default
+dependencies. Exact optional dependency pins and real CUDA smoke tests require
+separate approval. Missing dependencies cause a clear error, never FP16 fallback.
+
+`scripts/benchmark_inference.py --help` describes the standalone benchmark.
+It starts a fresh worker per requested precision and waits for each worker to
+exit before starting the next. All workers use cached files only, pinned to the
+required 40-character revision, with Hub offline settings enabled. Verify that
+the chosen revision is already cached in the environment being measured; native
+Windows and Docker caches need not have identical snapshots.
+
+**Do not run GPU benchmarks until all other GPU-loaded Qwen processes have been
+stopped in an approved maintenance window.** `--confirm-exclusive-gpu` is an
+operator confirmation, not automatic occupancy detection. The API's process-local
+lock cannot protect against a separate benchmark process. No benchmark, backend
+stop/restart, model download, or Docker build was performed for this foundation.
+
+Example for a later approved FP16 run, with the placeholder replaced first:
+
+```powershell
+$revision = '<cached-40-character-commit>'
+.\.venv\Scripts\python.exe -B scripts/benchmark_inference.py --precisions fp16 --revision $revision --confirm-exclusive-gpu
+```
+
+After optional dependencies are validated, `--precisions fp16 int8 nf4` compares
+all three modes. The default input is a synthetic software-testing question.
+`--prompt-file` optionally reads a UTF-8 text file; it does not load a PDF or run
+RAG. Private input is sent to workers through stdin, never worker command-line
+arguments. No answer is decoded, logged, or saved. Only a strictly validated JSON
+metrics array reaches stdout; child output, exception text, private inputs, and
+file paths are not forwarded. Files are not automatically written. Unknown worker
+fields or malformed worker output become a safe protocol-failure record.
+
+Content-free progress is enabled by default on **stderr**, separately from final
+JSON on stdout. It reports precision, stage, 1-based warm-up/measurement index,
+elapsed seconds since worker measurement setup began, and newly generated token
+count after each completed generation. Controller start/end events include the
+whole worker lifetime. Start events identify the active stage even if it stalls;
+there is no per-token progress or heartbeat inside generation. Only validated
+progress fields are forwarded from workers; raw library diagnostics are discarded.
+Use `--no-progress` to silence progress. Progress emission is outside timed
+loading/generation sections, with no added per-token synchronization.
+
+`--worker-timeout 600` sets a positive, finite deadline in seconds per precision,
+including imports, model loading, warm-ups, measurements, and worker exit. On
+expiry the controller kills and reaps that worker before starting another, then
+records `worker_timeout`. Successful metrics from earlier workers are retained
+in the final JSON array, emitted after all workers finish or time out; measurements
+from an unfinished worker are discarded. A timeout makes the final exit status
+nonzero. This is a deadline, not a performance target; increase it explicitly for
+longer experiments.
+
+For a later approved diagnostic, start with **FP16 only**, one warm-up, two
+measurements, and 16 tokens, using the existing isolated benchmark container
+arguments and cached revision:
+
+```powershell
+docker @benchArgs --precisions fp16 --revision $revision --warmup-runs 1 --runs 2 --max-new-tokens 16 --seed 0 --worker-timeout 300 --confirm-exclusive-gpu
+```
+
+Then repeat separately for INT8 and NF4 with identical settings. Stop other
+GPU-loaded Qwen processes first. These short runs locate slow stages; they are
+not final throughput comparisons. No such diagnostic was run during implementation.
+
+The benchmark tokenizes once per worker and does not request compilation or add
+per-token Python callbacks. One busy CPU core alone does not establish excessive
+threading. CPU thread settings and generation defaults therefore remain unchanged.
+If later observations suggest thread contention, compare controlled runs with
+container environment `OMP_NUM_THREADS=2` and `MKL_NUM_THREADS=2`, using identical
+limits for every precision and recording them with the experiment. Do not infer
+an optimal thread count or a quantization speedup without measurements.
+
+The benchmark records:
+
+- Combined tokenizer/model loading time, including quantization, placement,
+  evaluation setup, and lazy loader imports. Torch import and CUDA context
+  initialization precede the load clock and are excluded.
+- Load-time peak/current PyTorch allocated and reserved memory; resident current
+  memory after warm-up; and allocated/reserved peaks reset for each measured run.
+  Peak fields in the resident snapshot retain load/warm-up history. These are
+  PyTorch allocator statistics, not total driver/device VRAM consumption.
+- CUDA-synchronized `model.generate()` latency, actual generated-token counts
+  (including EOS, excluding input), tokens/second, medians, and per-run memory.
+- Precision, model revision, seed, package versions, input-token count, batch-size-one
+  greedy settings, and run/token limits. Tokenization and decoding are outside
+  generation timing; answer-text decoding is intentionally omitted entirely.
+  The timed generate call includes prefill and autoregressive token generation,
+  so reported throughput is not a decode-only metric.
+
+Defaults are two excluded warm-up runs, ten measured runs, 96 new tokens maximum,
+greedy decoding, and one beam. EOS can end a response early; output lengths are
+reported rather than silently assumed equal. Seeds and identical settings do
+not guarantee identical outputs across platforms or precisions. Results include
+safe failure codes such as `quantization_backend_unavailable`, `cuda_unavailable`,
+and `gpu_out_of_memory`; any failed mode makes the parent exit nonzero.
+
+Offline tests use fake CUDA objects, model loaders, clocks, and worker responses.
+They establish configuration, timing, cache, and privacy contracts, not measured
+speed, memory savings, answer quality, or real bitsandbytes compatibility. The
+existing RAG prompts, citation checks, support review, and API schema are unchanged.
+Full workflow quality evaluation remains a later milestone.
+
+## Fixed-evidence quantized answer-quality evaluation
+
+`scripts/evaluate_answer_quality.py` is a separate, synthetic-only experiment.
+It does not read PDFs, change the API, or share the performance benchmark's
+result schema. The versioned `synthetic-quality-v1` suite has 12 fixtures:
+definition with a higher-ranked distraction, numbered claim with cross-references,
+conditional guarantee, explicit negation, contradictory candidate, omitted
+condition, unsupported addition, missing fact, unresolved conflict, fabricated
+ID, unselected-source citation, and empty evidence. Stable passage identities
+(`p1`, `p2`, `p3`) are separate from ranking-dependent `S#` IDs. Every fixture
+defines independent propositions, prohibited claims, coordinates, and outcomes.
+
+Four tracks use production functions through scoped evaluation-only adapters:
+
+1. Selection calls the real selector and records shortlist coverage, raw model
+   choice, deterministic recovery, and the effective evidence identity.
+2. Drafting supplies oracle evidence and captures generation before support
+   review. The real citation parser still checks the draft. No support approval
+   is fabricated, and every generated draft starts `UNGRADED`.
+3. Reviewer isolation supplies fixed hand-authored candidates to the real
+   verifier. Independent fixture labels determine agreement. Citation faults
+   must be rejected before model review; empty evidence skips it.
+4. Integration runs the real LangGraph with fixed document-loading and retrieval
+   results. Selection, drafting, citation checks, support review, and fallback
+   routing remain real. Per-attempt records distinguish citation/grounding
+   rejection from review uncertainty, malformed output, and runtime failures.
+
+Integrated attempts also record the raw selector decision (`ID`, `NONE`,
+`INVALID`, `ERROR`, or `NOT_RUN`), the raw/effective evidence references,
+deterministic recovery use, drafting invocation and outcome, citation-validation
+state, support verdict, and the actual fallback route (`semantic`, `finish`, or
+`error`). Selection `NONE` has drafting `NOT_RUN`; a generated insufficiency
+response has drafting `ABSTAINED`. Citation rejection and support rejection are
+separate. Observers wrap existing diagnostic events and generation calls without
+changing their results or the graph's decisions. No draft content is recorded.
+
+The missing-fact fixture supplies related but unhelpful evidence. Cases repeat
+their fixed evidence on fallback; empty evidence is tested separately.
+An expected `UNCERTAIN` reviewer label can be correct in the reviewer-isolation
+track; in the integrated graph, `SupportCheckError` still surfaces as an error,
+not an abstention or an automatic retry. Errors never become successful answers.
+
+Saved JSON includes only allowlisted IDs, labels, coordinates, configuration,
+package versions, immutable image/checkpoint/source commit identifiers, and a
+SHA-256 fingerprint of current Python sources (including uncommitted changes).
+Quality result schema version 3 retains schema 2's `source_fingerprint` before evaluation
+and `source_fingerprint_end` afterward, separately from the supplied base Git
+commit. Workers check the source fingerprint before and after each track and
+stop with a reproducibility failure if it changes. The controller checks its
+own start/end fingerprints and compares every worker against the baseline.
+Missing or mismatched fingerprints block comparison. Completed records remain
+available; an existing runtime failure category is preserved alongside the
+reproducibility status. A source mismatch is never a comparable quality pass.
+`source_comparison` and `relative_comparison` in final JSON make this explicit.
+Historical schema-1 results do not establish these stronger checks.
+Fingerprints detect differences but do not reconstruct uncommitted sources or
+prove that no transient edit occurred between checks. Keep sources unchanged
+throughout a run and retain a reviewed source version for later reproduction.
+No passages, prompts, generated answers, rejected drafts, paths, or exception
+messages are serialized. Raw library diagnostics are suppressed. Progress goes
+to stderr through the existing validated supervisor; stdout contains final JSON.
+Progress indices enumerate selection, drafting, reviewer, and workflow in that
+order for each fixture. `--no-progress` suppresses forwarded progress.
+
+Acceptance gates report passed/failed/ungraded counts and denominators for
+selection, draft quality, reviewer agreement, integrated quality, and safety.
+Human labels are required to pass generated-answer checks; Qwen's `SUPPORTED`
+label never counts as independent factual grading. Missing records fail gates.
+An abstention on an independently answerable fixture immediately fails drafting
+task completion, even while its human grade remains `UNGRADED`. Generated factual
+answers remain pending until graded. On missing-information or ambiguous cases,
+generated abstention drafts still require independent grading. The conditional
+rubric describes when the stated guarantee applies, not an unstated necessity
+claim outside that guarantee; its evidence and generation prompt are unchanged.
+Schema 3 additionally requires independent grades for final abstentions on
+missing-information/ambiguous fixtures; ungraded final outputs remain pending.
+Wrong answers, unsupported additions/conditions, invalid citations, and accepted
+unqualified answers on conflicting evidence fail. Correct abstention is checked
+against fixture truth. FP16 must pass absolute gates before relative precision
+comparisons are eligible. Relative comparison also requires all requested
+workers to complete and pass, with at least FP16 and one quantized precision.
+Exit codes are 0 for pass, 1 for failed gates/workers,
+2 for invalid input, and 3 for pending human grading without another failure.
+This is a small regression gate, not a broad answer-quality equivalence claim.
+
+For a later approved six-fixture pilot, stop the GPU-loaded backend first. Use
+the existing isolated benchmark image and model-cache volume; no production
+image rebuild or new model download is needed. Set `$revision` to the same
+cached checkpoint commit used for the performance runs. In project-root PowerShell:
+
+```powershell
+$benchmarkImage = 'pdf-research-assistant:quant-bench-locked'
+$modelCacheVolume = '<existing-model-cache-volume>'
+$imageId = docker image inspect --format '{{.Id}}' $benchmarkImage
+if ($LASTEXITCODE -ne 0) { throw 'Benchmark image is unavailable.' }
+docker volume inspect $modelCacheVolume | Out-Null
+if ($LASTEXITCODE -ne 0) { throw 'Existing model-cache volume is unavailable.' }
+$codeVersion = git rev-parse HEAD
+$projectRoot = (Get-Location).Path
+$qualityArgs = @(
+    'run', '--rm', '--pull', 'never', '--network', 'none', '--gpus', 'all',
+    '--mount', "type=volume,source=$modelCacheVolume,target=/app/hf_cache,readonly",
+    '--mount', "type=bind,source=$projectRoot\src,target=/app/src,readonly",
+    '--mount', "type=bind,source=$projectRoot\scripts,target=/app/scripts,readonly",
+    '--env', 'PYTHONPATH=/app/src', '--env', 'HF_HUB_OFFLINE=1',
+    '--env', 'TRANSFORMERS_OFFLINE=1', '--env', 'HF_HUB_DISABLE_TELEMETRY=1',
+    '--env', 'PDF_QA_TRACE=0', '--env', 'PDF_QA_TIMING=0',
+    '--entrypoint', 'python', $imageId, '-B', 'scripts/evaluate_answer_quality.py'
+)
+docker @qualityArgs --pilot --precisions fp16 int8 nf4 --revision $revision --code-version $codeVersion --image-id $imageId --seed 0 --worker-timeout 600 --confirm-exclusive-gpu
+```
+
+The pilot contains definition, numbered claim, condition, contradiction, missing
+fact, and fabricated citation fixtures. Remove `--pilot` for all 12, and add
+`--reverse-order` for NF4/INT8/FP16. Run one controller at a time; the exclusivity
+flag is operator confirmation, not a system-wide GPU occupancy lock. Workers
+are fresh and serial, reuse one cached Qwen per worker, and use the unchanged
+16/256/32 token limits, chat templates, constrained labels, and greedy decoding.
+The supervisor kills/reaps timed-out workers before starting another and retains
+completed workers' results. A timed-out worker loses its unfinished results;
+handled worker failures can return previously completed track records. No GPU
+quality evaluation was executed during implementation.
+
+Human review is explicitly opt-in and uses only the VS Code debugger Variables
+pane. In a single fresh debugger-launched worker, set a breakpoint on the return
+line of `evaluation/answer_quality.py::review_in_memory`. Run the same CLI with
+one precision, `--attached-worker --review-in-memory`, and the pinned metadata
+arguments. Stop other Qwen processes first; do not start the serial controller
+alongside it. Inspect `answer`, `fixture.required`, `fixture.prohibited`, and
+`fixture.passages` in Variables, then change the local `grade` to `CORRECT`,
+`CONTRADICTION`, `MISSING_CONDITION`, `UNSUPPORTED_ADDITION`, `INCORRECT`, or
+`AMBIGUOUS` before continuing. Leaving it unchanged preserves `UNGRADED`.
+No prompt or answer is printed or written. Do not use console expressions,
+exports, screenshots, or content-bearing logs for review. This mode requires
+an attached debugger; it does not install/start one or publish any debug port.
+It deliberately runs as the sole worker without an automatic timeout while
+paused for grading. Ordinary unattended workers retain their configured timeout.
+Labels must be assigned again on a later run because draft content is never saved.
+
+### Secure local browser review (evaluation only)
+
+The preferred `--review-local` mode uses **one controller-owned server** shared by
+serial precision workers. Workers transfer bounded review items through authenticated
+loopback HTTP, using a separate random capability for each worker delivered over
+subprocess stdin. Raw outputs never travel through subprocess stdout/stderr, argv,
+environment variables, saved metrics, or files. The controller reconstructs question,
+evidence, and rubrics exclusively from the fixed synthetic fixture IDs. There is no
+upload, arbitrary-file, production API, or debugger endpoint.
+
+Choose a temporary review-only passphrase of at least 16 characters in the interactive
+terminal, without echo, then enter it in the page. Do not reuse an account password.
+The passphrase is hashed in controller memory; it is never a command argument or
+saved setting. Sign-in permits at most five attempts per controller lifetime.
+The page validates Host, Origin, authenticated HttpOnly/SameSite session cookie,
+CSRF token, and a fresh per-item nonce. Worker IPC requires its independent
+capability and matching precision/fixture metadata. Unauthenticated localhost
+access cannot read items or submit grades.
+
+The page presents precision, fixture, track, attempt, synthetic question/evidence,
+required/prohibited propositions, generated output, selected evidence, and citations.
+Model support verdicts are excluded until submission. There is no default grade:
+choose CORRECT, INCORRECT, an applicable specific failure, SKIP, or CANCEL.
+ABSTENTION_CORRECT and ABSTENTION_INCORRECT map to the existing CORRECT/INCORRECT
+labels with the abstention outcome retained. They are only offered for abstentions.
+SKIP remains UNGRADED. Drafting and integrated final results receive separate grades;
+integrated final abstentions are presented too. Incorrect conditional abstention
+and missing-fact source selection remain failures regardless of human grades.
+
+One active item is held in controller memory. Submission releases its content and
+returns only grade/verdict labels; the page clears the item before loading another.
+The idle timeout defaults to 600 seconds per item. A review cancellation, idle timeout,
+channel failure, or worker failure stops further workers; completed metadata is kept.
+The finite worker deadline includes model work and human waiting: use 3600 seconds
+for the pilot, increasing it explicitly if needed. Browser closure does not reliably
+signal cancellation; reopen and sign in before timeout, or use CANCEL while an item
+is active. A small metadata-only heartbeat clears expired items from the page.
+
+The interface uses text nodes, no third-party assets, no browser storage or service
+worker, `Cache-Control: no-store`, restrictive CSP, and framing restrictions. Access
+logs and content-bearing errors are disabled. Use a private browser window without
+extensions; avoid console inspection, copy/export, screenshots, and password saving.
+Application references are released, not cryptographically erased; browser behavior,
+OS paging, and crash dumps remain outside this application-level memory-only policy.
+Local administrators or compromised local processes are outside the threat model.
+
+Startup failures are reported as fixed categories, without exception messages or
+tracebacks:
+
+| Error code | Stage |
+| --- | --- |
+| `review_credentials_invalid` | Protected credential collection, length, or confirmation |
+| `review_session_initialization_failed` | Session configuration or cryptographic initialization |
+| `review_container_validation_failed` | Container-only bind validation |
+| `review_bind_failed` | Socket creation, binding, or listening |
+| `review_server_start_failed` | Uvicorn configuration/construction, thread startup, or early thread exit |
+| `review_readiness_timeout` | Server did not become ready within the unchanged five-second deadline |
+
+Passphrase prompts do not establish server readiness. The review URL appears
+only after readiness, before any worker launches. The server thread transfers
+only a failure signal mapped to an allowlisted category, never the exception.
+Startup cleanup closes the session and socket and requests bounded thread
+shutdown even when failure occurs before entering the running-server context.
+Unexpected controller/worker-channel failures after startup retain their existing
+privacy-safe categories. A real model-free localhost startup/shutdown regression
+runs natively; Linux Docker startup and routing still need separate verification.
+
+`compose.quality-review.yaml` is standalone and opt-in. It uses an existing immutable
+benchmark image, an existing external model-cache volume, read-only `src`/`scripts`
+mounts and offline Hub settings. The review service stays exclusively on the
+internal `review_only` network and publishes no ports. A separate standard-library
+TCP gateway joins that network and the publication-capable `browser_entry` bridge;
+only the gateway publishes `127.0.0.1:8765:8765`. It forwards bytes exclusively to
+`review:8765`, preserving Host and Origin. There is no configurable destination,
+CONNECT/SOCKS proxy, debugger port, or request logging. The gateway mounts only its
+single script read-only; it receives no model cache or authentication credentials.
+Both services drop all capabilities, disable Docker logging, and use read-only roots.
+Gateway IPv4/IPv6 kernel forwarding is disabled; unsupported sysctls fail startup
+rather than relaxing permissions.
+Native review binds 127.0.0.1; container-wide binding requires explicit
+`--review-container-bind` and a Docker runtime marker. The browser page and worker
+IPC share the port, with separate authentication. A `--network none` container
+cannot use this browser connection.
+
+**Proposed commands for a later approved live run; none were executed during
+implementation.** Stop other GPU-loaded Qwen services first, then in project-root
+PowerShell set the existing cache and pinned revision used in the pilot:
+
+```powershell
+$env:QUALITY_REVIEW_IMAGE_ID = docker image inspect --format '{{.Id}}' 'pdf-research-assistant:quant-bench-locked'
+if ($LASTEXITCODE -ne 0) { throw 'Existing benchmark image is unavailable.' }
+$env:QUALITY_MODEL_CACHE_VOLUME = '<existing-model-cache-volume>'
+$env:QUALITY_REVIEW_REVISION = '<cached-40-character-checkpoint-revision>'
+$env:QUALITY_REVIEW_CODE_VERSION = git rev-parse HEAD
+docker volume inspect $env:QUALITY_MODEL_CACHE_VOLUME | Out-Null
+if ($LASTEXITCODE -ne 0) { throw 'Existing cache volume is unavailable.' }
+docker compose --env-file .env.example -p pdf-qa-quality-review -f compose.quality-review.yaml config --quiet
+if ($LASTEXITCODE -ne 0) { throw 'Review configuration is invalid.' }
+$reviewCompose = @('compose', '--env-file', '.env.example', '-p', 'pdf-qa-quality-review', '-f', 'compose.quality-review.yaml')
+# Use this dedicated project only when no earlier review run is active.
+try {
+    docker @reviewCompose up -d --no-deps gateway
+    if ($LASTEXITCODE -ne 0) { throw 'Gateway startup failed.' }
+    docker @reviewCompose run --rm --no-deps --use-aliases --name pdf-qa-quality-review review
+} finally {
+    docker @reviewCompose down
+}
+```
+
+`--env-file .env.example` avoids automatic use of a real `.env`. The service never
+receives the passphrase through Compose. The interactive terminal permits protected
+passphrase entry; open `http://127.0.0.1:8765` manually and sign in. Docker TTY mode
+can merge displayed stdout/stderr, so copy only the final metadata JSON if desired;
+never export browser content. No result file is automatically created.
+
+Before reviewing content, verify publication, isolation, and mounts from a second
+terminal; these read-only commands are also deferred until live approval:
+
+```powershell
+$gatewayId = docker @reviewCompose ps -q gateway
+docker inspect --format '{{json .HostConfig.PortBindings}}' $gatewayId
+docker inspect --format '{{json .NetworkSettings.Ports}}' $gatewayId
+docker network inspect pdf-qa-quality-review_review_only --format '{{.Internal}}'
+docker inspect --format '{{range .Mounts}}{{.Destination}} read_only={{not .RW}}{{println}}{{end}}' pdf-qa-quality-review
+docker inspect --format '{{.HostConfig.LogConfig.Type}}' pdf-qa-quality-review
+```
+
+Expect both requested and active gateway bindings to show host IP 127.0.0.1 and
+port 8765, review_only internal=true, read-only `/app/src`,
+`/app/scripts`, `/app/hf_cache`, and logging driver `none`. No other published ports
+or host-project mounts should exist. The review container itself must have no host
+port bindings and no browser_entry attachment. Gateway publication and interactive
+terminal behavior still require live verification. If checks fail,
+stop the review run instead of broadening the bind or enabling public access.
+Ordinary production Compose services and the performance benchmark are unchanged.
+
+### Independent model-free network isolation verification
+
+**Reduced scope without Windows security changes:** the opt-in command below
+uses the same independent model-free lifecycle but supplies no external endpoint
+configuration. It does not change Windows Firewall, Defender, network profiles,
+permissions, or require elevation. It starts no host/LAN listeners and publishes
+only the existing approved `127.0.0.1:8765` gateway port. That port must be free;
+do not run the browser smoke test concurrently.
+
+```powershell
+.\scripts\Test-ReviewNetworkIsolation.ps1 -ReducedScope
+```
+
+This command is proposed for the next approved live run; it was not executed
+during implementation. Reduced scope checks internal-only review membership,
+sole localhost publication, CPU-only services, absence of cache mounts, read-only
+mounts, security settings, gateway kernel forwarding, local protected HTTP access,
+and fixed-target proxy rejection. CONNECT and absolute-form HTTP requests use
+only `127.0.0.1:8765`; the SOCKS check sends no destination. Inter-service
+transport uses the Docker-local `gateway` name, not an external DNS name. The
+independent review server retains its authentication/CSRF/nonce/Host/Origin checks.
+No credentials or synthetic review items are exported or graded in this lifecycle.
+
+Public IPv4, public IPv6, system DNS, direct DNS UDP/TCP, Windows host, bridge
+gateway, and LAN checks (including their positive controls) are explicitly
+INCONCLUSIVE and are never invoked. Local PASS results do not establish egress
+isolation. Even when all local checks and cleanup pass, the final
+`review_network_checks_completed` result is **INCONCLUSIVE**, with **exit code 1**.
+An observed security violation or cleanup failure instead produces FAIL, also
+nonzero. Never interpret normal reduced-scope completion as full isolation PASS.
+
+The strict command and mandatory endpoint requirements below remain unchanged.
+PowerShell rejects mixing reduced scope with strict endpoint arguments; no dummy
+addresses are used. The Python equivalent is `check_review_network.py run-reduced`,
+which accepts no target input. Existing browser smoke scripts, gateway code, and
+Compose files are unchanged by this option.
+
+`scripts/Test-ReviewNetworkIsolation.ps1` starts its own uniquely labelled,
+temporary Compose project. It merges the base review configuration, CPU-only smoke
+override, and `compose.quality-review-network.yaml`. It never starts GPU workers or
+mounts a model cache. The exact immutable image remains
+`sha256:67a67083115dd475f399ecad4041846b479e66cfe3d9a5ea37d336c821a5e99d`.
+Compose 2.24.4 or newer and the existing image are required; no image is built or
+pulled. Do not run another review/browser test on port 8765 concurrently.
+
+This lifecycle has no browser-grading deadline or manual review steps. The real
+review server uses a random, memory-only passphrase that is never exported or
+printed, and receives no review item. Its ordinary authentication, CSRF, Host,
+Origin, and nonce protections remain intact. It has a 900-second maximum lifetime.
+The controller has a 600-second cancellation watchdog plus bounded command/cleanup
+time. Probes use two-second socket deadlines and seven-second process watchdogs,
+including for blocking system DNS calls. Normal completion, errors, and keyboard
+cancellation attempt cleanup; abrupt process/daemon failure can still leave
+labelled resources. No images or volumes are removed, and no broad prune is used.
+
+The controller validates rendered Compose JSON before starting that exact snapshot.
+It then checks actual network membership, requested and active publication, immutable
+image identity, mounts, GPU absence, read-only roots, and security settings. Gateway
+kernel forwarding is checked inside its namespace. Short-lived Python probes are
+injected through stdin, so the gateway retains its single read-only relay-script
+mount. Probe destinations never appear in Docker arguments or diagnostic output.
+Source fingerprints are compared before/after execution.
+
+Only explicitly approved destinations are tested: one public IPv4 address, one
+public IPv6 address, one DNS name/resolver, and approved host/LAN TCP ports. No
+address ranges, discovery scans, or automatic firewall changes are used. The host
+checks cover `host.docker.internal` and the review bridge gateway; LAN testing uses
+the one supplied address. For each check, the gateway provides a positive control
+against the same destination before the review container is tested. A successful
+review-to-gateway TCP connection independently checks the probe transport.
+
+Results contain only fixed categories and `PASS`, `FAIL`, or `INCONCLUSIVE`:
+
+- Successful forbidden connectivity or an unsafe configuration is FAIL.
+- A direct network/permission denial, with working controls, can PASS that path.
+- Connection refusal, negative system DNS, timeouts, broken probe transport, and
+  unavailable positive controls are INCONCLUSIVE. They never prove isolation.
+- A valid reply from a directly contacted public DNS resolver is FAIL even if it
+  returns NXDOMAIN: the reply demonstrates external DNS access.
+- Any FAIL or mandatory INCONCLUSIVE produces exit code 1. Exit 0 requires all
+  checks and ownership-scoped cleanup to pass. Cleanup uses verified resource IDs.
+
+DNS resolution is separate from TCP and direct DNS UDP/TCP probes. The libc resolver
+often reports only a generic lookup error; this remains INCONCLUSIVE rather than
+being relabelled as a policy denial. Similarly, an unavailable IPv6 positive control
+prevents an IPv6 PASS. These strict results may prevent overall PASS on the current
+Docker Desktop configuration; do not weaken the controls to obtain a green result.
+An unsafe proxy response fails immediately; CONNECT/absolute-form HTTP and SOCKS
+checks exercise rejection without credentials or private content. Protected HTTP
+access through the published gateway must also be reachable and denied to an
+unauthenticated caller.
+
+**Proposed live commands, pending approval.** First arrange approved, existing TCP
+listeners reachable from the gateway on the Windows host and one LAN destination.
+Do not expose a new public listener or change firewall rules for this tool. The
+public addresses below are connectivity controls; their availability must be
+established by the run itself. Private endpoint input uses protected-from-history
+interactive entry (it is not a credential and is not echoed by the checker):
+
+```powershell
+$hostControlPort = [int](Read-Host 'Approved Docker-reachable Windows host listener port')
+$lanControlAddress = Read-Host 'Approved LAN listener address'
+$lanControlPort = [int](Read-Host 'Approved LAN listener port')
+
+.\scripts\Test-ReviewNetworkIsolation.ps1 `
+    -PublicIPv4 '1.1.1.1' `
+    -PublicIPv6 '2606:4700:4700::1111' `
+    -PublicPort 443 `
+    -DnsName 'example.com' `
+    -DnsServer '1.1.1.1' `
+    -HostControlPort $hostControlPort `
+    -LanControlAddress $lanControlAddress `
+    -LanControlPort $lanControlPort
+```
+
+Only tested endpoints/protocols are covered. Docker internal networks do not provide
+a universal host firewall; accessible host services or external DNS forwarding may
+cause a legitimate FAIL. The gateway has an outbound route and is not a general
+egress firewall. This tool does not prove isolation against a compromised Docker
+daemon/host or all protocols, and a cached DNS lookup is not proof of a fresh
+upstream transaction. No global isolation claim follows from sampled checks.
+
+After this tool has exited and cleaned up, run the existing browser smoke workflow
+below separately to verify passphrase authentication, CSRF/Origin/nonce rejection,
+and explicit synthetic browser grading. Network-check success and browser-test
+success are separate requirements. Existing browser scripts and gateway code are
+unchanged by the isolation tool.
+
+### Model-free Windows-to-Docker browser connectivity smoke test
+
+This separate test runs **no inference and produces no quality scores**. It uses
+the existing review server and one hand-authored synthetic fixture. The page and
+item explicitly say MODEL-FREE; the FP16 identifier is only a synthetic fixture
+association. ML-library imports are blocked by the runner, the override removes
+GPU/device reservations and all cache/named-volume mounts, runtime is `runc`, and
+CUDA/NVIDIA visibility is disabled. The review service mounts only `src` and
+`scripts` read-only; the gateway mounts only its relay script read-only.
+
+`compose.quality-review-smoke.yaml` merges after the actual quality-review Compose
+file, retaining the internal-only review service and gateway-only host-loopback
+publication, read-only roots, bounded
+tmpfs, disabled logs, and security settings. It requires Compose 2.24.4 or later
+for explicit reset/replacement semantics. Unsupported versions fail closed; do
+not weaken the override or install anything automatically.
+
+The PowerShell launcher validates **rendered Compose JSON**, not merely source
+YAML. It rejects missing settings, GPU/device requests, unexpected commands/images,
+cache mounts, non-read-only binds, extra environments/secrets, public ports,
+additional networks, external review attachments, forwarding sysctl changes, and
+arbitrary gateway commands or destinations. It checks source paths remain inside this project.
+No render output, paths, tokens, or response bodies are printed or saved.
+
+After review approval, from the project root in terminal 1:
+
+```powershell
+.\scripts\Test-ReviewBrowserConnectivity.ps1
+```
+
+The launcher pins image
+`sha256:67a67083115dd475f399ecad4041846b479e66cfe3d9a5ea37d336c821a5e99d`,
+uses `.env.example` instead of a real `.env`, and temporarily supplies only public
+interpolation metadata. It restores prior environment values afterward. No model
+cache is inspected or mounted. It creates a unique smoke Compose project and first
+checks requested binding, active publication, and native Windows TCP reachability
+as distinct fixed categories. Empty active mappings fail before review startup.
+Inspection uses a quote-free template compatible with Windows PowerShell 5.1's
+native argument handling. Gateway startup, Docker inspection, malformed inspection
+data, malformed diagnostic responses, and publication validation have separate fixed
+failure categories. Unexpected exceptions emit `review_smoke_unexpected_error`;
+exception text and raw Docker output are never displayed.
+The interactive Docker invocation suppresses native stderr locally without letting
+PowerShell 5.1 turn normal shutdown diagnostics into a terminating error. A zero
+container exit is required; nonzero exits report `review_container_exit_failed`,
+and execution failures report `review_container_execution_failed`. Browser submission,
+container exit, and ownership-scoped Docker cleanup remain separate checks; only
+successful cleanup permits the final success category. Ownership inspection uses
+native-safe Go raw-string label keys.
+It then starts the internal review container with its service DNS alias, prompts
+for a temporary review passphrase without echo, and reports:
+
+```json
+{"status":"ready","category":"review_browser_smoke_ready"}
+```
+
+In terminal 2, run the native Windows probe and enter the same temporary passphrase
+through its protected prompt:
+
+```powershell
+.\.venv\Scripts\python.exe -B scripts/smoke_review_browser.py probe --port 8765
+```
+
+The probe connects through the real Windows published port, checks authentication,
+Host/Origin rejection, missing/invalid CSRF rejection, stale nonce and invalid action
+rejection, and required response-security headers. It verifies the same item is
+still pending; it never submits a valid grade. Only after all checks pass does it
+acknowledge probe completion through an authenticated, nonce-bound smoke-only
+endpoint. Browser grading without this acknowledgement cannot pass the test.
+Successful probe output is:
+
+```json
+{"status":"ok","category":"review_probe_passed"}
+```
+
+Then manually open `http://127.0.0.1:8765/` in a private browser window, sign in, inspect
+the synthetic item, and explicitly select a grade or SKIP. CANCEL stops the test
+without passing. Do not submit in the browser while the automated probe is running.
+The model verdict is NOT_RUN and remains hidden until submission. Browser submission
+is acknowledged as `review_browser_submission_verified`; this is **not overall
+success**. Only after server exit and verified resource cleanup does the launcher emit:
+
+```json
+{"status":"ok","category":"review_browser_smoke_passed"}
+```
+
+The test deadline is 300 seconds, including review waiting; a process watchdog adds
+at most ten seconds of cleanup grace. The native probe has a 60-second deadline.
+Passphrase prompts also use fixed diagnostic categories and refuse echo fallback.
+No output content, cookies, CSRF values, or authentication capabilities enter stdout,
+stderr, shell arguments, saved JSON, logs, or files. HTTP bodies exist only in memory.
+Docker TTY output may combine stdout/stderr, but application diagnostics remain fixed
+categories. Use private browsing without extensions; no-store headers and reference
+release do not guarantee protection against OS paging, crash dumps, or manual capture.
+
+The launcher removes only its uniquely named, ownership-labelled smoke containers and
+two networks. It never removes images or volumes, and it refuses cleanup of resources
+with conflicting ownership. Resource listings must confirm removal before success.
+Cleanup errors emit `review_smoke_cleanup_failed` and a nonzero exit status. A forcibly
+killed terminal/daemon failure can prevent cleanup; do not use broad prune commands
+or delete production/model-cache resources. Do not edit Compose files between
+validation and launch. If local script execution policy blocks the launcher, stop
+and review the policy; the test does not bypass it.
+
+Network isolation is **not yet proven**. The subsequent approved live test must
+verify Windows-to-gateway-to-review access, the probe's authentication/CSRF/nonce
+rejections, and explicit browser completion. In the running model-free review
+container, separately test bounded outbound DNS resolution and direct-IP TCP
+connections to an operator-controlled external endpoint. Establish that endpoint's
+availability from an external positive control first; a failed endpoint is not
+proof of isolation. Also check host/LAN reachability separately. Print fixed
+pass/fail categories only, without endpoint addresses or exception text. Confirm
+no GPU devices, cache mounts, or model imports before testing. These live network
+checks are deferred; the launcher does not claim to perform them.
+
+The gateway has an external bridge route. Fixed forwarding and disabled kernel
+forwarding prevent intended arbitrary proxying, but do not provide a general
+egress firewall for a compromised gateway. Internal Docker networking likewise
+requires live verification on the target Docker Desktop version. Offline Hugging
+Face flags prevent downloads through the model libraries; they are not network
+isolation. Stronger whole-stack egress guarantees require separately tested network
+policy. No production deployment or model-loading behavior is changed here.
+
+Offline tests use real in-process authentication routes, fake workers, and an
+in-memory PowerShell function replacing Docker. Static YAML merge-intent checks
+and runtime fail-closed validation are included. No Docker executable, container,
+network creation, or GPU inference was executed during implementation. Actual
+Compose rendering, Windows port forwarding, and browser interaction remain live
+verification steps. The current authenticated test is not proof of model quality.
+
 ## Project layout and roadmap
 
 ```text
@@ -974,7 +1946,7 @@ src/agentic_llm_research_assistant/
   rag/             # PDF loading, chunking, retrievers, reranking, QA
   evaluation/      # evidence labels and retrieval metrics
   agents/          # local bounded LangGraph PDF QA workflow
-  finetuning/      # planned LoRA/QLoRA experiments
+  finetuning/      # isolated QLoRA training, fixtures and adapter comparison
   api/             # localhost FastAPI upload/QA app
   frontend/        # Streamlit UI and localhost HTTP client
 scripts/           # inspection, search, QA, generation, benchmark, diagnostics
@@ -982,7 +1954,34 @@ evaluation/        # shareable question/evidence-location JSON
 tests/             # offline unittest suite
 ```
 
-Next work: broader retrieval and citation-support evaluation, bounded research
-workflows beyond the initial LangGraph graph, reproducible LoRA/QLoRA experiments within 8 GB VRAM,
-expanded API/frontend capabilities and live Docker validation. GitHub publication is a
-separate step; this milestone prepares documentation and checks only.
+Next work: broader independent retrieval/grounding evaluation, resolving held-out
+review inconsistencies without changing historical results, and an explicitly
+tested adapter integration only if justified. GitHub publication is a separate
+step; this milestone prepares documentation and checks only.
+
+## Release checklist and safe demo capture
+
+- [x] Native cached-model Streamlit AppTest -> real HTTP API -> real retrieval ->
+  FP16 generation/support review -> citation display; supported and missing-information cases.
+- [x] Model-free connected regression covers real PDF parsing, BM25/FAISS, RRF,
+  LangGraph, API serialization and Streamlit display with controlled ML responses.
+- [x] Base and development Compose configurations validate; localhost service
+  bindings and model-cache/build-context boundaries have offline tests.
+- [x] Training adapter remains an isolated experiment; no application adapter loader.
+- [x] Private reports/weights/PDFs/caches are ignored; `.env.example` contains an empty HF_TOKEN.
+- [ ] Repeat a real browser upload/answer/abstention test against the final snapshot.
+- [ ] Build and run the final standalone Docker image without development mounts;
+  verify container CUDA and the same browser checks. An old image is not a source snapshot.
+- [ ] Reproduce installation on a clean machine; current dependency constraints are not a full lockfile.
+- [ ] Choose and add the intended project license; no LICENSE file is present yet.
+- [ ] Complete the final proposed-file privacy review, then separately authorize staging/commit/publication.
+
+For a demo, use a hand-authored synthetic PDF or the public paper linked above.
+Show the upload, a supported answer, its source table, and an unsupported question
+that abstains. Do not promise identical wording or paper rankings across model
+versions. Capture only the application area; hide local filenames/paths, terminal
+history, browser accounts, review sessions, and private documents. Inspect and
+redact captures before adding them to a separate, reviewed public asset directory.
+No screenshots or video were captured for this milestone. Do not record the private
+human-review dashboard, its answers, or human decisions. Never upload raw reports
+or adapter weights as demo assets. Do not publish the local service to the internet.

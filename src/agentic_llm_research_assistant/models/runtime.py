@@ -17,27 +17,31 @@ class ModelCache:
 
     def __init__(self) -> None:
         self._models: dict[str, object] = {}
+        self._configurations: dict[str, object] = {}
         self._lock = Lock()
 
-    def get(self, key: str, loader: Callable[[], T]) -> T:
+    def get(self, key: str, loader: Callable[[], T], *, configuration: object = None) -> T:
         """Load a model once, with thread-safe publication after success."""
         with self._lock:
+            if key in self._models and self._configurations[key] != configuration:
+                raise RuntimeError("Cached model configuration mismatch; use a fresh process.")
             if key not in self._models:
                 stage = {"minilm": "model_load_minilm",
                          "cross_encoder": "model_load_cross_encoder",
                          "qwen": "model_load_qwen"}.get(key)
                 with span(stage) if stage is not None else nullcontext():
                     self._models[key] = loader()
+                    self._configurations[key] = configuration
             return cast(T, self._models[key])
 
 
 _active_cache: ContextVar[ModelCache | None] = ContextVar("model_cache", default=None)
 
 
-def get_model(key: str, loader: Callable[[], T]) -> T:
+def get_model(key: str, loader: Callable[[], T], *, configuration: object = None) -> T:
     """Use the API cache when active; keep CLI loading behavior unchanged."""
     cache = _active_cache.get()
-    return loader() if cache is None else cache.get(key, loader)
+    return loader() if cache is None else cache.get(key, loader, configuration=configuration)
 
 
 @contextmanager

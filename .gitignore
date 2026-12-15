@@ -38,6 +38,9 @@ dist/
 /runs/
 /outputs/
 /artifacts/
+# Private local evaluation exports kept at the project root during pilots.
+/quality_pilot_results.json
+/quality_pilot_results_utf8.json
 /vector_indexes/
 /indexes/
 /hf_cache/

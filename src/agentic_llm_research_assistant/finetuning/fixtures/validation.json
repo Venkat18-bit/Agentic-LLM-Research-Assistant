@@ -1,0 +1,93 @@
+[
+  {
+    "id": "t19-validation-1",
+    "category": "factual",
+    "question": "Which language is used for the audio tour?",
+    "passages": [
+      "The audio tour is narrated in Portuguese."
+    ],
+    "answer": "Source: S1\nAnswer: The audio tour is in Portuguese.",
+    "required": [
+      "Portuguese"
+    ],
+    "forbidden": [
+      "Spanish"
+    ]
+  },
+  {
+    "id": "t19-validation-2",
+    "category": "condition",
+    "question": "What paperwork is needed to transport the painting?",
+    "passages": [
+      "Transport authorisation requires an insurer-issued certificate dated this month."
+    ],
+    "answer": "Source: S1\nAnswer: An insurer-issued certificate dated this month is required.",
+    "required": [
+      "insurer-issued",
+      "this month"
+    ],
+    "forbidden": [
+      "any certificate"
+    ]
+  },
+  {
+    "id": "t19-validation-3",
+    "category": "missing",
+    "question": "What is the altitude of the observation site?",
+    "passages": [
+      "The observation site lies west of the old quarry."
+    ],
+    "answer": "The provided passages are insufficient to answer this question.",
+    "required": [],
+    "forbidden": [
+      "metres above sea level"
+    ]
+  },
+  {
+    "id": "t19-validation-4",
+    "category": "scope",
+    "question": "Are the lockers insured against theft?",
+    "passages": [
+      "Locker rental includes cleaning, but theft insurance is not included."
+    ],
+    "answer": "Source: S1\nAnswer: No; theft insurance is not included.",
+    "required": [
+      "theft insurance is not included"
+    ],
+    "forbidden": [
+      "insured against theft"
+    ]
+  },
+  {
+    "id": "t19-validation-5",
+    "category": "citation",
+    "question": "Which counter issues ferry tickets?",
+    "passages": [
+      "Counter A exchanges foreign currency.",
+      "Counter D issues ferry tickets."
+    ],
+    "answer": "Source: S2\nAnswer: Counter D issues ferry tickets.",
+    "required": [
+      "Counter D"
+    ],
+    "forbidden": [
+      "Counter A"
+    ]
+  },
+  {
+    "id": "t19-validation-6",
+    "category": "condition",
+    "question": "Who can approve the equipment purchase?",
+    "passages": [
+      "A purchase exceeding 200 euros requires approval by the finance manager."
+    ],
+    "answer": "Source: S1\nAnswer: The finance manager must approve a purchase exceeding 200 euros.",
+    "required": [
+      "exceeding 200 euros",
+      "finance manager"
+    ],
+    "forbidden": [
+      "all purchases"
+    ]
+  }
+]
